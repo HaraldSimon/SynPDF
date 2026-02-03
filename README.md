@@ -51,7 +51,7 @@ To add Factur-X/ZUGFeRD metadata:
     '<rdf:Description xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#" rdf:about="">' + // Factur-X specification 1.07.2  page 69f
     '<fx:DocumentType>INVOICE</fx:DocumentType>' +
     '<fx:DocumentFileName>xrechnung.xml</fx:DocumentFileName>' +
-    '<fx:Version>2.3</fx:Version>' +                                                                   // specification wants 2p3 but validators rejects
+    '<fx:Version>3.0</fx:Version>' +
     '<fx:ConformanceLevel>XRECHNUNG</fx:ConformanceLevel>' +
     '</rdf:Description>' +
     '<rdf:Description xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaField="http://www.aiim.org/pdfa/ns/field#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaType="http://www.aiim.org/pdfa/ns/type#" rdf:about="">' +
