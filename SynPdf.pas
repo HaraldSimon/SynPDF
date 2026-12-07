@@ -10756,10 +10756,8 @@ begin
     E.Canvas.Stroke;
     Moved := false;
     // roll back pixel size and color
-    if pen.width<>1 then begin
-      E.fPenWidth := pen.width * E.Canvas.GetWorldFactorX * E.Canvas.FDevScaleX;
-      E.Canvas.SetLineWidth(E.fPenWidth * E.Canvas.FFactorX);
-    end;
+    if pen.width<>1 then
+      E.fPenWidth := -1; // NeedPen sets the width of the pen again
     if PEMRSetPixelV(R)^.crColor<>Cardinal(pen.color) then
       E.Canvas.SetRGBStrokeColor(pen.color);
   end;
@@ -11403,6 +11401,7 @@ begin
 end;
 
 procedure TPdfEnum.NeedPen;
+var Width: Single;
 begin
   with DC[nDC] do
   if not pen.null then begin
@@ -11422,11 +11421,12 @@ begin
       end;
       fPenStyle := pen.style;
     end;
-    if pen.width * Canvas.WorldPenFactor * Canvas.FDevScaleX<>fPenWidth then begin // scale also under rotation
-      if pen.width=0 then
-        fPenWidth := Canvas.WorldPenFactor * Canvas.FDevScaleX else
-        fPenWidth := pen.width * Canvas.WorldPenFactor * Canvas.FDevScaleX;
-      Canvas.SetLineWidth(fPenWidth * Canvas.FFactorX);
+    if pen.width=0 then // a hairline is one device pixel, regardless of mapping and world transform
+      Width := Canvas.FDevScaleX else
+      Width := pen.width * Canvas.WorldPenFactor * Canvas.FDevScaleX * Canvas.FFactorX; // scale also under rotation
+    if Width<>fPenWidth then begin
+      fPenWidth := Width;
+      Canvas.SetLineWidth(Width);
     end;
   end else begin
     // pen.null need reset values
