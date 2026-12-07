@@ -8689,15 +8689,13 @@ begin
         fLastChar := WinAnsiFont.fUsedWide[n-1].Glyph;
       end;
       Descendant.AddItem('DW',WinAnsiFont.fDefaultWidth);
-      if (fDoc.PDFA<>pdfaNone) or not WinAnsiFont.fFixedWidth then begin
-        WR.Add('['); // fixed width will use /DW value
-        // WinAnsiFont.fUsedWide[] contains glyphs used by ShowText
-        for i := 0 to n-1 do
-          with WinAnsiFont.fUsedWide[i] do
-            if int<>0 then
-              WR.Add(Glyph).Add('[').Add(Width).Add(']');
-        Descendant.AddItem('W',TPdfRawText.Create(WR.Add(']').ToPDFString));
-      end;
+      WR.Add('['); // /W also for fixed pitch, /DW does not fit half and full widths
+      // WinAnsiFont.fUsedWide[] contains glyphs used by ShowText
+      for i := 0 to n-1 do
+        with WinAnsiFont.fUsedWide[i] do
+          if int<>0 then
+            WR.Add(Glyph).Add('[').Add(Width).Add(']');
+      Descendant.AddItem('W',TPdfRawText.Create(WR.Add(']').ToPDFString));
       Descendant.AddItem('FontDescriptor',WinAnsiFont.fFontDescriptor);
       fDoc.FXref.AddObject(Descendant);
       // create and associate descendant fonts array
@@ -9169,21 +9167,16 @@ begin
     end;
   if fUnitsPerEmShr<>0 then begin
     W := HmtxWidth(0); // divide the widths by UnitsPerEm, also if it is no power of 2 (Source Sans 3: 1000); capped at 65535
-    if aUnicodeTTF.FixedWidth then
-      for i := 0 to aUnicodeTTF.fUsedWideChar.Count-1 do
-        aUnicodeTTF.fUsedWide[i].Width := W
-    else begin
-      numOfLongHorMetrics := fhhea[17];
-      if numOfLongHorMetrics=0 then // glyphs from numOfLongHorMetrics on have the advance of the last hmtx entry, not the one of glyph 0
-        WLast := W else
-        WLast := HmtxWidth((numOfLongHorMetrics-1)*2);
-      for i := 0 to aUnicodeTTF.fUsedWideChar.Count-1 do
-      with aUnicodeTTF.fUsedWide[i] do
-        if Glyph<>0 then
-          if Glyph<numOfLongHorMetrics then // < instead of <=, at index numOfLongHorMetrics hmtx already holds the first lsb
-            Width := HmtxWidth(Glyph*2) else // capped at 65535
-            Width := WLast;
-    end;
+    numOfLongHorMetrics := fhhea[17]; // also with fixed pitch per glyph from hmtx, CJK fonts have half and full widths
+    if numOfLongHorMetrics=0 then // glyphs from numOfLongHorMetrics on have the advance of the last hmtx entry, not the one of glyph 0
+      WLast := W else
+      WLast := HmtxWidth((numOfLongHorMetrics-1)*2);
+    for i := 0 to aUnicodeTTF.fUsedWideChar.Count-1 do
+    with aUnicodeTTF.fUsedWide[i] do
+      if Glyph<>0 then
+        if Glyph<numOfLongHorMetrics then // < instead of <=, at index numOfLongHorMetrics hmtx already holds the first lsb
+          Width := HmtxWidth(Glyph*2) else // capped at 65535
+          Width := WLast;
   end;
 end;
 
