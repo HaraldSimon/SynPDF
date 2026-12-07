@@ -5075,6 +5075,8 @@ begin
       fAddGlyphFont := fMain;
       aTTF := TTF;
     end;
+  if (Glyph=0) and (Canvas.fDoc.fPDFA<>pdfaNone) then // PDF/A forbids .notdef, the fallback font lacks the character too
+    raise EPdfInvalidOperation.CreateFmt('PDF/A: no glyph for U+%.4x in font and fallback font',[ord(Char)]);
   if (Canvas.FPage.Font<>aTTF.UnicodeFont) and (aTTF.UnicodeFont=nil) then
     aTTF.CreateAssociatedUnicodeFont;
   Canvas.SetPDFFont(aTTF.UnicodeFont,Canvas.FPage.FontSize);
@@ -5198,6 +5200,8 @@ begin
         if (AVisAttrs=nil) or
            not(AVisAttrs^.fFlags*[fDiacritic,fZeroWidth]=[fZeroWidth]) then
         {$endif} begin
+          if (Glyphs^=0) and (Canvas.fDoc.fPDFA<>pdfaNone) then // PDF/A forbids .notdef
+            raise EPdfInvalidOperation.Create('PDF/A: glyph 0 (.notdef) not allowed');
           glyph := TTF.WinAnsiFont.GetAndMarkGlyphAsUsed(Glyphs^);
           // this font shall by definition contain all needed glyphs
           // -> no Font Fallback is to be implemented here
