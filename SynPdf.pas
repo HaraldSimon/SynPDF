@@ -8407,6 +8407,57 @@ var c: AnsiChar;
     {$ifndef DELPHI5OROLDER}
     ttcNumFonts: Longword;
     {$endif}
+
+  // CIDSetCheck adds the CIDSet stream to the subset of a Unicode font for PDF/A-1a and PDF/A-1b (ISO 19005-1, 6.3.5).
+  // CIDSet is a bit mask over the glyph numbers from 0: byte 0 bit 7 = glyph 0, byte 0 bit 0 = glyph 7, byte 1 bit 7 = glyph 8 and so on.
+  // All glyph numbers 0 to numGlyphs - 1 of the embedded subset are set, empty ones too, because veraPDF counts every glyph number of the font as present for PDF/UA-1 (ISO 14289-1, 7.21.4.2); with CIDToGIDMap Identity the CID equals the glyph number.
+
+  procedure CIDSetCheck(const aTTF: PDFString);
+  var
+    Entry: PTtfTableEntry;
+    Maxp: PByteArray;
+    MaxpLength, TTFLength: Cardinal;
+    GlyphCount, Glyph: Integer;
+    k: PtrInt;
+    CIDSetStream: TPdfStream;
+  begin
+    TTFLength := Cardinal(Length(aTTF));
+    if TTFLength < SizeOf(TTtfTableDirectory) then
+      Exit;
+
+    Maxp := nil;
+    MaxpLength := 0;
+    Entry := pointer(aTTF);
+    inc(PTtfTableDirectory(Entry));
+    for k := 1 to swap(PTtfTableDirectory(aTTF)^.numTables) do
+    begin
+      if (Cardinal(PAnsiChar(Entry) - PAnsiChar(pointer(aTTF))) + SizeOf(TTtfTableEntry) > TTFLength) or (bswap32(Entry^.offset) > TTFLength) or (bswap32(Entry^.length) > TTFLength - bswap32(Entry^.offset)) then
+        Exit;
+
+      if CompareMem(@Entry^.tag, PAnsiChar('maxp'), 4) then
+      begin
+        Maxp := @PByteArray(aTTF)[bswap32(Entry^.offset)];
+        MaxpLength := bswap32(Entry^.length);
+      end;
+      inc(Entry);
+    end;
+
+    if (Maxp = nil) or (MaxpLength < 6) then
+      Exit;
+
+    GlyphCount := swap(PWord(@Maxp[4])^);  // numGlyphs
+    if GlyphCount = 0 then
+      Exit;
+
+    CIDSetStream := TPdfStream.Create(fDoc);
+    for Glyph := 1 to GlyphCount div 8 do
+      CIDSetStream.Writer.Add(AnsiChar($FF));
+    if GlyphCount mod 8 <> 0 then
+      CIDSetStream.Writer.Add(AnsiChar(Byte($FF shl (8 - GlyphCount mod 8))));
+
+    fFontDescriptor.AddItem('CIDSet', CIDSetStream);  // /FontDescriptor is shared by the WinAnsi and the Unicode font
+  end;
+
 begin
   DS := THeapMemoryStream.Create;
   WR := TPdfWrite.Create(fDoc,DS);
@@ -8556,6 +8607,8 @@ begin
                   // subset was created successfully -> save to PDF file
                   ReduceTTF(ttf,SubSetData,SubSetSize);
                   FreeMem(SubSetData);
+                  if (fDoc.PDFA in [pdfa1A, pdfa1B]) and (fUnicodeFont<>nil) and (fUsedWideChar.Count>0) then  // CIDSet from the final subset
+                    CIDSetCheck(ttf);
                   // see 5.5.3 Font Subsets: begins with a tag followed by a +
                   TPdfName(Data.ValueByName('BaseFont')).Value :=
                     TPdfName(fFontDescriptor.ValueByName('FontName')).AppendPrefix;
