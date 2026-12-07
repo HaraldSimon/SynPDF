@@ -5592,6 +5592,7 @@ end;
 
 destructor TPdfDocument.Destroy;
 begin
+  FreeAndNil(fSaveToStreamWriter); // after SaveToStreamDirectBegin without SaveToStreamDirectEnd or after an exception while saving
   FreeDoc;
   FCanvas.Free;
   if fSelectedDCFontOld<>0 then
@@ -5831,6 +5832,7 @@ begin
   FOutputIntents := nil;
   FMetaData := nil;
   FStructTree := nil;
+  FreeAndNil(fSaveToStreamWriter); // an open writer belongs to the old document
   FXref := TPdfXref.Create;
   FTrailer := TPdfTrailer.Create(FXref);
   FFontList := TList.Create;
