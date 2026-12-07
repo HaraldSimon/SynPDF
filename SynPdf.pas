@@ -8381,7 +8381,7 @@ begin
     FFontDescriptor.AddItem('Ascent',fOTM.otmAscent);
     FFontDescriptor.AddItem('CapHeight',666);
     FFontDescriptor.AddItem('Descent',fOTM.otmDescent);
-    FFontDescriptor.AddItem('ItalicAngle',fOTM.otmItalicAngle);
+    FFontDescriptor.AddItem('ItalicAngle',TPdfReal.Create(fOTM.otmItalicAngle/10)); // otmItalicAngle is in tenths of a degree, PDF expects degrees
     FFontDescriptor.AddItem('StemV',87);
 {    if fFixedWidth then
       Flags := PDF_FONT_FIXED_WIDTH else
