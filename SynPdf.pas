@@ -10370,7 +10370,8 @@ begin
           DC[nDC].Position := Point(pPolyPointsArray[PolyOffs].X, pPolyPointsArray[PolyOffs].Y);
           Inc(PolyOffs);
         end;
-        Canvas.LineToI(pPolyPointsArray[PolyFirst].X, pPolyPointsArray[PolyFirst].Y);
+        if iType=EMR_POLYPOLYGON then // close only polygons, polylines stay open
+          Canvas.LineToI(pPolyPointsArray[PolyFirst].X, pPolyPointsArray[PolyFirst].Y);
         DC[nDC].Moved := false;
       end;
     end;
@@ -10387,7 +10388,8 @@ begin
           DC[nDC].Position := Point(pPolyPointsArray16[PolyOffs].X, pPolyPointsArray16[PolyOffs].Y);
           Inc(PolyOffs);
         end;
-        Canvas.LineToI(pPolyPointsArray16[PolyFirst].X, pPolyPointsArray16[PolyFirst].Y);
+        if iType=EMR_POLYPOLYGON16 then // close only polygons, polylines stay open
+          Canvas.LineToI(pPolyPointsArray16[PolyFirst].X, pPolyPointsArray16[PolyFirst].Y);
         DC[nDC].Moved := false;
       end;
     end;
