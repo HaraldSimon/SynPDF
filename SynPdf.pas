@@ -5061,8 +5061,10 @@ end;
 function TPdfWrite.AddUnicodeHexText(PW: PWideChar; NextLine: boolean;
   Canvas: TPdfCanvas): TPdfWrite;
 var TTF: TPdfFontTrueType;
+    MainFont: TPdfFont;
 begin
   if PW<>nil then begin
+    MainFont := Canvas.FPage.Font;
     with Canvas.FPage do
       if FFont.FTrueTypeFontsIndex=0 then
         TTF := nil else // mark we don't have an Unicode font, i.e. a TTF
@@ -5074,6 +5076,9 @@ begin
     {$endif}
       // fastest version, without Ordering and/or Shaping of the text
       AddUnicodeHexTextNoUniScribe(PW,TTF,NextLine,Canvas);
+    if (TTF<>nil) and (Canvas.FPage.FFont.FTrueTypeFontsIndex<>0) and
+       (TPdfFontTrueType(Canvas.FPage.FFont).WinAnsiFont<>TTF.WinAnsiFont) then
+      Canvas.SetPDFFont(MainFont,Canvas.FPage.FontSize); // the fallback font applies only to its characters
   end;
   result := self;
 end;
