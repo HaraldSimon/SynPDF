@@ -8828,10 +8828,6 @@ begin
       CIDSystemInfo.AddItemText('Registry','Adobe');
       Descendant.AddItem('CIDSystemInfo',CIDSystemInfo);
       n := WinAnsiFont.fUsedWideChar.Count;
-      if n>0 then begin
-        fFirstChar := WinAnsiFont.fUsedWide[0].Glyph;
-        fLastChar := WinAnsiFont.fUsedWide[n-1].Glyph;
-      end;
       Descendant.AddItem('DW',WinAnsiFont.fDefaultWidth);
       WR.Add('['); // /W also for fixed pitch, /DW does not fit half and full widths
       // WinAnsiFont.fUsedWide[] contains glyphs used by ShowText
@@ -8856,8 +8852,7 @@ begin
         '12 dict begin'#10'begincmap'#10'/CIDSystemInfo'#10'<<'#10'/Registry (').
         Add(ShortCut).Add('+0)'#10'/Ordering (UCS)'#10'/Supplement 0'#10'>> def'#10+
         '/CMapName/').Add(ShortCut).Add('+0 def'#10'/CMapType 2 def'#10+
-        '1 begincodespacerange'#10'<').AddHex4(fFirstChar).Add('> <').
-        AddHex4(fLastChar).Add('>'#10'endcodespacerange'#10);
+        '1 begincodespacerange'#10'<0000> <FFFF>'#10'endcodespacerange'#10); // Identity-H uses two bytes, the glyphs are not sorted by character
       ndx := 0;
       while n>0 do begin
         if n>99 then
