@@ -9544,11 +9544,12 @@ type
     end;
     // SaveDC/RestoreDC stack
     nDC: integer;
+    nDCOverflow: integer; // SaveDC beyond the depth of DC, these levels share the topmost state
     DC: array[0..31] of TPdfEnumState;
   public
     constructor Create(ACanvas: TPdfCanvas);
     procedure SaveDC;
-    procedure RestoreDC;
+    procedure RestoreDC(iRelative: integer);
     procedure NeedPen;
     procedure NeedBrushAndPen;
     procedure FlushPenBrush;
@@ -9643,7 +9644,7 @@ begin
   EMR_SAVEDC:
     E.SaveDC;
   EMR_RESTOREDC:
-    E.RestoreDC;
+    E.RestoreDC(PEMRRestoreDC(R)^.iRelative);
   EMR_SETWORLDTRANSFORM:
     E.ScaleMatrix(@PEMRSetWorldTransform(R)^.xform, MWT_SET);
   EMR_CREATEPEN:
@@ -10631,17 +10632,26 @@ begin
   end;
 end;
 
-procedure TPdfEnum.RestoreDC;
+procedure TPdfEnum.RestoreDC(iRelative: integer);
 begin
-  Assert(nDC>0);
-  dec(nDC);
+  if -Int64(iRelative)>nDC+nDCOverflow then
+    exit; // like GDI everything stays unchanged with a too large iRelative
+  while iRelative<0 do begin // iRelative levels back, without a saved state the current one stays
+    if nDCOverflow>0 then
+      dec(nDCOverflow) else
+    if nDC>0 then
+      dec(nDC);
+    inc(iRelative);
+  end;
 end;
 
 procedure TPdfEnum.SaveDC;
 begin
-  Assert(nDC<high(DC));
-  DC[nDC+1] := DC[nDC];
-  inc(nDC);
+  if nDC<high(DC) then begin // no overflow of DC
+    DC[nDC+1] := DC[nDC];
+    inc(nDC);
+  end else
+    inc(nDCOverflow);
 end;
 
 procedure TPdfEnum.ScaleMatrix(Custom: PXForm; iMode: Integer);
