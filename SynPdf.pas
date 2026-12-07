@@ -587,6 +587,7 @@ type
     procedure AddGlyphFromChar(Char: WideChar; Canvas: TPdfCanvas;
       TTF: TPdfFontTrueType; NextLine: PBoolean);
     procedure AddGlyphFlush(Canvas: TPdfCanvas; TTF: TPdfFontTrueType; NextLine: PBoolean);
+    procedure RestorePosition(aPosition: integer);
   public
     /// create the buffered writer, for a specified destination stream
     constructor Create(Destination: TPdfDocument; DestStream: TStream);
@@ -5062,20 +5063,32 @@ function TPdfWrite.AddUnicodeHexText(PW: PWideChar; NextLine: boolean;
   Canvas: TPdfCanvas): TPdfWrite;
 var TTF: TPdfFontTrueType;
     MainFont: TPdfFont;
+    MainFontSize: Single;
+    Start: integer;
 begin
   if PW<>nil then begin
     MainFont := Canvas.FPage.Font;
+    MainFontSize := Canvas.FPage.FFontSize;
+    Start := Position;
     with Canvas.FPage do
       if FFont.FTrueTypeFontsIndex=0 then
         TTF := nil else // mark we don't have an Unicode font, i.e. a TTF
         TTF := TPdfFontTrueType(FFont);
-    {$ifdef USE_UNISCRIBE}
-    // use the Windows Uniscribe API if required
-    if not Canvas.fDoc.UseUniScribe or (TTF=nil) or
-       not AddUnicodeHexTextUniScribe(PW,TTF.WinAnsiFont,NextLine,Canvas) then
-    {$endif}
-      // fastest version, without Ordering and/or Shaping of the text
-      AddUnicodeHexTextNoUniScribe(PW,TTF,NextLine,Canvas);
+    try
+      {$ifdef USE_UNISCRIBE}
+      // use the Windows Uniscribe API if required
+      if not Canvas.fDoc.UseUniScribe or (TTF=nil) or
+         not AddUnicodeHexTextUniScribe(PW,TTF.WinAnsiFont,NextLine,Canvas) then
+      {$endif}
+        // fastest version, without Ordering and/or Shaping of the text
+        AddUnicodeHexTextNoUniScribe(PW,TTF,NextLine,Canvas);
+    except
+      RestorePosition(Start); // no half written text after rejected characters
+      fAddGlyphFont := fNone;
+      Canvas.FPage.FFont := MainFont;
+      Canvas.FPage.FFontSize := MainFontSize;
+      raise;
+    end;
     if (TTF<>nil) and (Canvas.FPage.FFont.FTrueTypeFontsIndex<>0) and
        (TPdfFontTrueType(Canvas.FPage.FFont).WinAnsiFont<>TTF.WinAnsiFont) then
       Canvas.SetPDFFont(MainFont,Canvas.FPage.FontSize); // the fallback font applies only to its characters
@@ -5187,6 +5200,19 @@ begin
   inc(fDestStreamPosition,L);
   fDestStream.WriteBuffer(Tmp,L);
   B := @Tmp;
+end;
+
+// RestorePosition discards everything written after aPosition.
+
+procedure TPdfWrite.RestorePosition(aPosition: integer);
+begin
+  if aPosition>=fDestStreamPosition then
+    B := @Tmp[aPosition-fDestStreamPosition] else begin
+    Save;
+    fDestStream.Seek(aPosition-fDestStreamPosition,soCurrent);
+    fDestStream.Size := fDestStream.Position;
+    fDestStreamPosition := aPosition;
+  end;
 end;
 
 function TPdfWrite.ToPDFString: PDFString;
@@ -7037,20 +7063,34 @@ begin
 end;
 
 procedure TPdfCanvas.TextOut(X, Y: Single; const Text: PDFString);
+var Start: integer;
 begin
   if FContents<>nil then begin
-    FContents.Writer.Add('BT'#10).AddWithSpace(X).AddWithSpace(Y).Add('Td'#10);
-    ShowText(Text);
-    FContents.Writer.Add('ET'#10);
+    Start := FContents.Writer.Position;
+    try
+      FContents.Writer.Add('BT'#10).AddWithSpace(X).AddWithSpace(Y).Add('Td'#10);
+      ShowText(Text);
+      FContents.Writer.Add('ET'#10);
+    except
+      FContents.Writer.RestorePosition(Start); // no open text block after rejected characters
+      raise;
+    end;
   end;
 end;
 
 procedure TPdfCanvas.TextOutW(X, Y: Single; PW: PWideChar);
+var Start: integer;
 begin
   if FContents<>nil then begin
-    FContents.Writer.Add('BT'#10).AddWithSpace(X).AddWithSpace(Y).Add('Td'#10);
-    ShowText(PW);
-    FContents.Writer.Add('ET'#10);
+    Start := FContents.Writer.Position;
+    try
+      FContents.Writer.Add('BT'#10).AddWithSpace(X).AddWithSpace(Y).Add('Td'#10);
+      ShowText(PW);
+      FContents.Writer.Add('ET'#10);
+    except
+      FContents.Writer.RestorePosition(Start); // no open text block after rejected characters
+      raise;
+    end;
   end;
 end;
 
@@ -7058,6 +7098,7 @@ procedure TPdfCanvas.TextRect(ARect: TPdfRect; const Text: PDFString;
                             Alignment: TPdfAlignment; Clipping: boolean);
 var tmpWidth: Single;
     XPos: Single;
+    Start: integer;
 begin
   // calculate text width and corresponding X position according to alignment
   tmpWidth := TextWidth(Text);
@@ -7067,26 +7108,35 @@ begin
   else
     XPos := 0;
   end;
-  // clipping client rect if needed
-  if Clipping then begin
-    GSave;
-    with ARect do begin
-      MoveTo(Left, Top);
-      LineTo(Left, Bottom);
-      LineTo(Right, Bottom);
-      LineTo(Right, Top);
+  Start := -1;
+  if FContents<>nil then
+    Start := FContents.Writer.Position;
+  try
+    // clipping client rect if needed
+    if Clipping then begin
+      GSave;
+      with ARect do begin
+        MoveTo(Left, Top);
+        LineTo(Left, Bottom);
+        LineTo(Right, Bottom);
+        LineTo(Right, Top);
+      end;
+      ClosePath;
+      Clip;
+      NewPath;
     end;
-    ClosePath;
-    Clip;
-    NewPath;
+    // show the text in the specified rectangle and alignment
+    BeginText;
+    MoveTextPoint(ARect.Left + XPos, ARect.Top - FPage.FontSize * 0.85);
+    ShowText(Text);
+    EndText;
+    if Clipping then
+      GRestore;
+  except
+    if Start>=0 then
+      FContents.Writer.RestorePosition(Start); // no open q and BT after rejected characters
+    raise;
   end;
-  // show the text in the specified rectangle and alignment
-  BeginText;
-  MoveTextPoint(ARect.Left + XPos, ARect.Top - FPage.FontSize * 0.85);
-  ShowText(Text);
-  EndText;
-  if Clipping then
-    GRestore;
 end;
 
 procedure TPdfCanvas.MultilineTextRect(ARect: TPdfRect; const Text: PDFString;
@@ -7099,6 +7149,7 @@ var i: integer;
     ln: integer;
     ForceNL: boolean;
     FText: PDFString;
+    Start: integer;
 
   procedure InternalShowText(S: PDFString; AWidth: Single);
   var i: Integer;
@@ -7112,43 +7163,52 @@ begin
   YPos := ARect.Top - FPage.FontSize*0.85;
   XPos := ARect.Left;
   FText := Text;
-  BeginText;
-  MoveTextPoint(XPos, YPos);
-  i := 1;
-  S2 := GetNextWord(FText, i);
-  XPos := XPos +  TextWidth(S2);
-  if (Length(S2) > 0) and (S2[Length(S2)]=' ') then
-    XPos := XPos + FPage.WordSpace;
-
-  while i <= Length(FText) do begin
-    ln := Length(S2);
-    if (ln >= 2) and (S2[ln]=#10) and (S2[ln-1]=#13) then begin
-      S2 := Copy(S2, 1, ln - 2);
-      ForceNL := true;
-    end else
-      ForceNL := false;
-    S1 := GetNextWord(FText, i);
-    tmpWidth := TextWidth(S1);
-    TmpXPos := XPos + tmpWidth;
-    if (WordWrap and (TmpXPos > ARect.Right)) or ForceNL then begin
-      if S2<>'' then
-        InternalShowText(S2, ARect.Right - ARect.Left);
-      S2 := '';
-      MoveToNextLine;
-      ARect.Top := ARect.Top - FPage.Leading;
-      if ARect.Top < ARect.Bottom + FPage.FontSize then
-        Break;
-      XPos := ARect.Left;
-    end;
-    XPos := XPos + tmpWidth;
-    if (Length(S1) > 0) and (S1[Length(S1)]=' ') then
+  Start := -1;
+  if FContents<>nil then
+    Start := FContents.Writer.Position;
+  try
+    BeginText;
+    MoveTextPoint(XPos, YPos);
+    i := 1;
+    S2 := GetNextWord(FText, i);
+    XPos := XPos +  TextWidth(S2);
+    if (Length(S2) > 0) and (S2[Length(S2)]=' ') then
       XPos := XPos + FPage.WordSpace;
-    S2 := S2 + S1;
-  end;
 
-  if S2<>'' then
-    InternalShowText(S2, ARect.Right - ARect.Left);
-  EndText;
+    while i <= Length(FText) do begin
+      ln := Length(S2);
+      if (ln >= 2) and (S2[ln]=#10) and (S2[ln-1]=#13) then begin
+        S2 := Copy(S2, 1, ln - 2);
+        ForceNL := true;
+      end else
+        ForceNL := false;
+      S1 := GetNextWord(FText, i);
+      tmpWidth := TextWidth(S1);
+      TmpXPos := XPos + tmpWidth;
+      if (WordWrap and (TmpXPos > ARect.Right)) or ForceNL then begin
+        if S2<>'' then
+          InternalShowText(S2, ARect.Right - ARect.Left);
+        S2 := '';
+        MoveToNextLine;
+        ARect.Top := ARect.Top - FPage.Leading;
+        if ARect.Top < ARect.Bottom + FPage.FontSize then
+          Break;
+        XPos := ARect.Left;
+      end;
+      XPos := XPos + tmpWidth;
+      if (Length(S1) > 0) and (S1[Length(S1)]=' ') then
+        XPos := XPos + FPage.WordSpace;
+      S2 := S2 + S1;
+    end;
+
+    if S2<>'' then
+      InternalShowText(S2, ARect.Right - ARect.Left);
+    EndText;
+  except
+    if Start>=0 then
+      FContents.Writer.RestorePosition(Start); // no open text block after rejected characters
+    raise;
+  end;
 end;
 
 procedure TPdfCanvas.DrawXObjectPrepare(const AXObjectName: PDFString);
@@ -10294,6 +10354,9 @@ procedure TPdfCanvas.RenderMetaFile(MF: TMetaFile; ScaleX, ScaleY, XOff, YOff: s
   TextClipping: TPdfCanvasRenderMetaFileTextClipping);
 var E: TPdfEnum;
     R: TRect;
+    Start: integer;
+    StartFont: TPdfFont;
+    StartFontSize: Single;
 begin
   R.Left := 0;
   R.Top := 0;
@@ -10319,12 +10382,26 @@ begin
       Int64(WinSize) := PInt64(@R.Right)^;
       ViewSize := WinSize;
     end;
+    Start := 0; // no half metafile in the page content after an exception
+    StartFont := nil;
+    StartFontSize := 0;
+    if FContents<>nil then begin
+      Start := FContents.Writer.Position;
+      StartFont := FPage.FFont;
+      StartFontSize := FPage.FFontSize;
+    end;
     GSave;
     try
       EnumEnhMetaFile(fDoc.FDC,MF.Handle,@EnumEMFFunc,E,R);
-    finally
-      GRestore;
+    except
+      if FContents<>nil then begin
+        FContents.Writer.RestorePosition(Start);
+        FPage.FFont := StartFont;
+        FPage.FFontSize := StartFontSize;
+      end;
+      raise;
     end;
+    GRestore;
   finally
     E.Free;
   end;
