@@ -6107,6 +6107,8 @@ const PDFACONFORMANCE: array[TPdfALevel] of PDFString = ('', 'A', 'B', 'A', 'B',
       case Text[i] of
         '&': inc(n,4);
         '<', '>': inc(n,3);
+        #13: inc(n,4); // as &#13;, otherwise an XML parser turns CR into LF and the XMP differs from the Info dictionary
+        #0..#8, #11, #12, #14..#31: dec(n); // control characters except tab, LF and CR are forbidden in XML 1.0 and are dropped
       end;
     SetLength(result,n);
     P := pointer(result);
@@ -6115,9 +6117,37 @@ const PDFACONFORMANCE: array[TPdfALevel] of PDFString = ('', 'A', 'B', 'A', 'B',
         '&': begin Move(PAnsiChar('&amp;')^,P^,5); inc(P,5); end;
         '<': begin Move(PAnsiChar('&lt;')^,P^,4); inc(P,4); end;
         '>': begin Move(PAnsiChar('&gt;')^,P^,4); inc(P,4); end;
+        #13: begin Move(PAnsiChar('&#13;')^,P^,5); inc(P,5); end;
+        #0..#8, #11, #12, #14..#31: ; // control characters are dropped
       else begin P^ := Text[i]; inc(P); end;
       end;
     end;
+  end;
+
+  // PlainText and PlainBytes remove the control characters forbidden in XML 1.0, so that the Info dictionary and the XMP stay equal for PDF/A (ISO 19005-1, 6.7.3).
+
+  function PlainText(const Value: string): string;
+  var i: integer;
+  begin
+    result := '';
+    for i := 1 to length(Value) do
+      case Value[i] of
+        #0..#8, #11, #12, #14..#31: ;
+      else
+        result := result+Value[i];
+      end;
+  end;
+
+  function PlainBytes(const Value: RawByteString): RawByteString;
+  var i: integer;
+  begin
+    result := '';
+    for i := 1 to length(Value) do
+      case Value[i] of
+        #0..#8, #11, #12, #14..#31: ;
+      else
+        result := result+Value[i];
+      end;
   end;
 
 var XmpProducer: RawUTF8; // pdf:Producer, empty for an empty Producer
@@ -6129,6 +6159,19 @@ begin
   if ForceModDate=0 then
     FInfo.ModDate := Now else
     FInfo.ModDate := ForceModDate;
+  if PDFA<>pdfaNone then begin // remove control characters also in the Info dictionary, otherwise it differs from the XMP
+    if Info.Title<>PlainText(Info.Title) then
+      Info.Title := PlainText(Info.Title);
+    if Info.Author<>PlainText(Info.Author) then
+      Info.Author := PlainText(Info.Author);
+    if Info.Subject<>PlainText(Info.Subject) then
+      Info.Subject := PlainText(Info.Subject);
+    if Info.Keywords<>PlainText(Info.Keywords) then
+      Info.Keywords := PlainText(Info.Keywords);
+    if Info.Creator<>PlainText(Info.Creator) then
+      Info.Creator := PlainText(Info.Creator);
+    fPDFProducer := PlainBytes(fPDFProducer);
+  end;
   if fPDFProducer='' then begin // empty Producer without entry in the Info dictionary and in the XMP
     FInfo.Data.RemoveItem('Producer');
     XmpProducer := '';
