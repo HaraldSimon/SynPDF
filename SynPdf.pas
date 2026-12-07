@@ -6114,12 +6114,13 @@ begin
       FTrailer.ToCrossReference(self);
     for i := 1 to FXref.ItemCount-1 do
       with FXref.Items[i] do
-      if ByteOffset<=0 then begin
+      if (ByteOffset<=0) and (Value<>FTrailer.FCrossReference) then begin // the XRef stream gets its offset below
         fByteOffset := fSaveToStreamWriter.Position;
-        if Value<>FTrailer.FCrossReference then
-          Value.WriteValueTo(fSaveToStreamWriter);
+        Value.WriteValueTo(fSaveToStreamWriter);
       end;
     FTrailer.XrefAddress := fSaveToStreamWriter.Position;
+    if FTrailer.FCrossReference<>nil then // TPdfTrailer.WriteTo writes the XRef stream at XrefAddress
+      FXref.Items[FTrailer.FCrossReference.ObjectNumber].fByteOffset := FTrailer.XrefAddress;
     if fFileFormat<pdf15 then
       FXref.WriteTo(fSaveToStreamWriter);
     FTrailer.Attributes.PdfNumberByName('Size').Value := FXref.ItemCount;
