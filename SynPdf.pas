@@ -8344,8 +8344,10 @@ begin
       Flags := Flags or PDF_FONT_ITALIC;
     if Flags=0 then
       Flags := PDF_FONT_STD_CHARSET;}
-    if ALogFont.lfCharSet=SYMBOL_CHARSET then
-      Flags := PDF_FONT_SYMBOLIC else
+    if ALogFont.lfCharSet=SYMBOL_CHARSET then begin
+      Flags := PDF_FONT_SYMBOLIC;
+      Data.RemoveItem('Encoding'); // symbolic TrueType fonts without Encoding, the viewer uses the cmap (3,0)
+    end else
       Flags := PDF_FONT_STD_CHARSET;
     FFontDescriptor.AddItem('Flags',Flags);
     with fOTM.otmrcFontBox do
@@ -8498,6 +8500,96 @@ var
     usSubsetLanguage, usSubsetPlatform, usSubsetEncoding: word;
     pusSubsetKeepList: PWordArray; usSubsetKeepListCount: word;
     lpfnAllocate, lpfnReAllocate, lpfnFree, reserved: pointer): cardinal; cdecl;
+
+// SingleSymbolCmap keeps only the subtable (3,0) in the cmap, PDF/A requires exactly one encoding for symbolic TrueType fonts (ISO 19005-1, 6.3.7).
+
+procedure SingleSymbolCmap(var ttf: PDFString);
+var e, cmapEntry: PTtfTableEntry;
+    P: PByteArray;
+    cmap, res: PDFString;
+    i, n, numSub: integer;
+    cmapOfs, cmapLen, subOfs, subLen, ofs, len, sum, k: cardinal;
+    head: cardinal;
+begin
+  n := 0;
+  if cardinal(length(ttf))>=SizeOf(TTtfTableDirectory) then
+    n := swap(PTtfTableDirectory(ttf)^.numTables);
+  if (n=0) or (cardinal(length(ttf))<SizeOf(TTtfTableDirectory)+cardinal(n)*SizeOf(TTtfTableEntry)) then
+    exit;
+  // find the cmap table and in it the subtable (3,0)
+  cmapEntry := nil;
+  e := @PByteArray(ttf)[SizeOf(TTtfTableDirectory)];
+  for i := 1 to n do begin
+    if CompareMem(@e^.tag,PAnsiChar('cmap'),4) then
+      cmapEntry := e;
+    inc(e);
+  end;
+  if cmapEntry=nil then
+    exit;
+  cmapOfs := bswap32(cmapEntry^.offset);
+  cmapLen := bswap32(cmapEntry^.length);
+  if (cmapLen<4) or (cmapOfs>cardinal(length(ttf))) or (cmapLen>cardinal(length(ttf))-cmapOfs) then
+    exit;
+  P := @PByteArray(ttf)[cmapOfs];
+  numSub := P[2] shl 8+P[3];
+  if (numSub<=1) or (cardinal(4+8*numSub)>cmapLen) then
+    exit;
+  subOfs := 0;
+  for i := 0 to numSub-1 do
+    if (P[4+8*i]=0) and (P[5+8*i]=3) and (P[6+8*i]=0) and (P[7+8*i]=0) then begin
+      subOfs := cardinal(P[8+8*i]) shl 24+cardinal(P[9+8*i]) shl 16+cardinal(P[10+8*i]) shl 8+P[11+8*i];
+      break;
+    end;
+  if (subOfs=0) or (subOfs>cmapLen-8) then
+    exit;
+  if P[subOfs]=0 then // formats 0 to 6 with 16 bit length, from 8 on with 32 bit length
+    if P[subOfs+1]<8 then
+      subLen := cardinal(P[subOfs+2]) shl 8+P[subOfs+3] else
+      subLen := cardinal(P[subOfs+4]) shl 24+cardinal(P[subOfs+5]) shl 16+cardinal(P[subOfs+6]) shl 8+P[subOfs+7]
+  else
+    exit;
+  if (subLen=0) or (subLen>cmapLen-subOfs) then
+    exit;
+  cmap := #0#0#0#1#0#3#0#0#0#0#0#12+Copy(ttf,cmapOfs+subOfs+1,subLen);
+  // build the file with the new cmap, tables in the order of the directory
+  res := Copy(ttf,1,SizeOf(TTtfTableDirectory)+n*SizeOf(TTtfTableEntry));
+  e := @PByteArray(res)[SizeOf(TTtfTableDirectory)];
+  head := 0;
+  for i := 1 to n do begin
+    ofs := cardinal(length(res));
+    if CompareMem(@e^.tag,PAnsiChar('cmap'),4) then
+      res := res+cmap else
+      res := res+Copy(ttf,bswap32(e^.offset)+1,bswap32(e^.length));
+    len := cardinal(length(res))-ofs;
+    while length(res) and 3<>0 do
+      res := res+#0;
+    e := @PByteArray(res)[SizeOf(TTtfTableDirectory)+(i-1)*SizeOf(TTtfTableEntry)]; // res was reassigned
+    if CompareMem(@e^.tag,PAnsiChar('head'),4) and (len>=12) then begin
+      head := ofs;
+      PCardinal(@PByteArray(res)[ofs+8])^ := 0; // checkSumAdjustment
+    end;
+    sum := 0;
+    k := ofs;
+    while k<cardinal(length(res)) do begin
+      inc(sum,bswap32(PCardinal(@PByteArray(res)[k])^));
+      inc(k,4);
+    end;
+    e^.checksum := bswap32(sum);
+    e^.offset := bswap32(ofs);
+    e^.length := bswap32(len);
+    inc(e);
+  end;
+  if head<>0 then begin
+    sum := 0;
+    k := 0;
+    while k<cardinal(length(res)) do begin
+      inc(sum,bswap32(PCardinal(@PByteArray(res)[k])^));
+      inc(k,4);
+    end;
+    PCardinal(@PByteArray(res)[head+8])^ := bswap32($B1B0AFBA-sum);
+  end;
+  ttf := res;
+end;
 
 // TtcFontIndex finds the selected font in the collection by its table directory, which GetFontData returns from table 0 for the selected font.
 
@@ -8797,6 +8889,8 @@ begin
                 end;
               end;
             end;
+            if fLogFont.lfCharSet=SYMBOL_CHARSET then // like /Flags symbolic
+              SingleSymbolCmap(ttf);
             fFontFile2.Writer.Add(ttf);
             fFontFile2.FAttributes.AddItem('Length1',length(ttf));
             // /FontDescriptor is common to WinAnsi and Unicode fonts
