@@ -8859,8 +8859,20 @@ var P: pointer;
     off: cardinal;
     glyphIndex: integer;
     idDeltai, glyphi: PtrInt;
-    W, numOfLongHorMetrics: word;
+    W, WLast, numOfLongHorMetrics: word; // WLast
     fUnitsPerEmShr: cardinal;
+
+  // HmtxWidth converts the advance hmtx[Index] into PDF units and caps it at 65535, because the width is stored as word.
+
+  function HmtxWidth(Index: PtrInt): word;
+  var Value: cardinal;
+  begin
+    Value := (cardinal(fhmtx[Index])*1000) div head^.UnitsPerEm;
+    if Value>65535 then
+      result := 65535 else
+      result := Value;
+  end;
+
 begin
   // retrieve the 'cmap' (character code mapping) table
   // see http://developer.apple.com/fonts/TTRefMan/RM06/Chap6cmap.html
@@ -8946,18 +8958,21 @@ begin
       break;
     end;
   if fUnitsPerEmShr<>0 then begin
-    W := (cardinal(fhmtx[0])*1000) shr fUnitsPerEmShr;
+    W := HmtxWidth(0); // divide the widths by UnitsPerEm, also if it is no power of 2 (Source Sans 3: 1000); capped at 65535
     if aUnicodeTTF.FixedWidth then
       for i := 0 to aUnicodeTTF.fUsedWideChar.Count-1 do
         aUnicodeTTF.fUsedWide[i].Width := W
     else begin
       numOfLongHorMetrics := fhhea[17];
+      if numOfLongHorMetrics=0 then // glyphs from numOfLongHorMetrics on have the advance of the last hmtx entry, not the one of glyph 0
+        WLast := W else
+        WLast := HmtxWidth((numOfLongHorMetrics-1)*2);
       for i := 0 to aUnicodeTTF.fUsedWideChar.Count-1 do
       with aUnicodeTTF.fUsedWide[i] do
         if Glyph<>0 then
-          if Glyph<=numOfLongHorMetrics then
-            Width := (cardinal(fhmtx[Glyph*2])*1000) shr fUnitsPerEmShr else
-            Width := W;
+          if Glyph<numOfLongHorMetrics then // < instead of <=, at index numOfLongHorMetrics hmtx already holds the first lsb
+            Width := HmtxWidth(Glyph*2) else // capped at 65535
+            Width := WLast;
     end;
   end;
 end;
