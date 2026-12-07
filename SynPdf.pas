@@ -4963,7 +4963,7 @@ begin
   Glyph := TTF.fUsedWide[TTF.FindOrAddUsedWideChar(Char)].Glyph;
   with Canvas.fDoc do
     if (fPDFA <> pdfaNone) and (Glyph=0) and (fFontFallBackIndex<0) then
-      raise Exception.Create('PDFA expects font fallback to be enabled, '+
+      raise EPdfInvalidOperation.Create('PDFA expects font fallback to be enabled, '+ // like the other PDF/A rejections
         'and the required font is not available on this system') else
     if (Glyph=0) and fUseFontFallBack and (fFontFallBackIndex>=0) then begin
       if fAddGlyphFont=fMain then
