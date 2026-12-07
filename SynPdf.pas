@@ -6009,6 +6009,30 @@ const PDFHEADER: array[TPdfFileFormat] of PDFString = (
     '%PDF-1.5'#10'%'#241#242#243#244#10, '%PDF-1.6'#10'%'#245#246#247#248#10);
 const PDFAPART:        array[TPdfALevel] of PDFString = ('', '1', '1', '2', '2', '3', '3');
 const PDFACONFORMANCE: array[TPdfALevel] of PDFString = ('', 'A', 'B', 'A', 'B', 'A', 'B');
+
+  // XmpEscape replaces & < > by XML entities, so that the XMP metadata stays valid XML with these characters in title, author, subject, keywords, creator and producer (PDF/A 6.7.9)
+  function XmpEscape(const Text: RawByteString): RawByteString;
+  var i, n: integer;
+      P: PAnsiChar;
+  begin
+    n := length(Text);
+    for i := 1 to length(Text) do
+      case Text[i] of
+        '&': inc(n,4);
+        '<', '>': inc(n,3);
+      end;
+    SetLength(result,n);
+    P := pointer(result);
+    for i := 1 to length(Text) do begin
+      case Text[i] of
+        '&': begin Move(PAnsiChar('&amp;')^,P^,5); inc(P,5); end;
+        '<': begin Move(PAnsiChar('&lt;')^,P^,4); inc(P,4); end;
+        '>': begin Move(PAnsiChar('&gt;')^,P^,4); inc(P,4); end;
+      else begin P^ := Text[i]; inc(P); end;
+      end;
+    end;
+  end;
+
 begin
   if fSaveToStreamWriter<>nil then
     raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin called twice');
@@ -6027,19 +6051,19 @@ begin
       '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">'+
       '<xmp:CreateDate>')).AddIso8601(Info.CreationDate).Add('Z</xmp:CreateDate>'+
       '<xmp:ModifyDate>').AddIso8601(Info.ModDate).Add('Z</xmp:ModifyDate>'+
-      '<xmp:CreatorTool>').Add(StringToUTF8(Info.Creator)).
+      '<xmp:CreatorTool>').Add(XmpEscape(StringToUTF8(Info.Creator))).
        Add('</xmp:CreatorTool></rdf:Description>'+
       '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'+
       '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">').
-       Add(StringToUTF8(Info.Title)).Add('</rdf:li></rdf:Alt></dc:title>'+
+       Add(XmpEscape(StringToUTF8(Info.Title))).Add('</rdf:li></rdf:Alt></dc:title>'+
       '<dc:creator><rdf:Seq><rdf:li xml:lang="x-default">').
-       Add(StringToUTF8(Info.Author)).Add('</rdf:li></rdf:Seq></dc:creator>'+
+       Add(XmpEscape(StringToUTF8(Info.Author))).Add('</rdf:li></rdf:Seq></dc:creator>'+
       '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">').
-       Add(StringToUTF8(Info.Subject)).Add('</rdf:li></rdf:Alt></dc:description>'+
+       Add(XmpEscape(StringToUTF8(Info.Subject))).Add('</rdf:li></rdf:Alt></dc:description>'+
       '</rdf:Description>'+
       '<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">'+
-      '<pdf:Keywords>').Add(StringToUTF8(Info.Keywords)).Add('</pdf:Keywords>'+
-      '<pdf:Producer>').Add(CurrentAnsiConvert.AnsiToUTF8(fPDFProducer)).Add('</pdf:Producer></rdf:Description>'+ // Producer as UTF-8 like the other fields
+      '<pdf:Keywords>').Add(XmpEscape(StringToUTF8(Info.Keywords))).Add('</pdf:Keywords>'+
+      '<pdf:Producer>').Add(XmpEscape(CurrentAnsiConvert.AnsiToUTF8(fPDFProducer))).Add('</pdf:Producer></rdf:Description>'+ // Producer as UTF-8 like the other fields
       '<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'+
       '<pdfaid:part>'+PDFAPART[PDFA]+'</pdfaid:part><pdfaid:conformance>'+PDFACONFORMANCE[PDFA]+'</pdfaid:conformance>'+
       '</rdf:Description>'+fPDFMetaDataExtention +'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>');
