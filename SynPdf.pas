@@ -9610,7 +9610,6 @@ type
     fFillColor: integer;
     fPenStyle: integer;
     fPenWidth: Single;
-    fInLined: boolean;
     fInitTransformMatrix: XFORM;
     fInitMetaRgn: TPdfBox;
     procedure SetFillColor(const Value: integer);
@@ -9770,10 +9769,10 @@ begin
     E.Canvas.LineToI(PEMRLineTo(R)^.ptl.X,PEMRLineTo(R)^.ptl.Y);
     Position := PEMRLineTo(R)^.ptl;
     Moved := false;
-    E.fInLined := true;
-    if not E.Canvas.FNewPath then
+    if not E.Canvas.FNewPath then // draw or discard at once, do not additionally queue
       if not pen.null then
-        E.Canvas.Stroke
+        E.Canvas.Stroke else
+        E.Canvas.NewPath;
   end;
   EMR_RECTANGLE, EMR_ELLIPSE: begin
     E.NeedBrushAndPen;
@@ -9816,10 +9815,10 @@ begin
       acArcTo,
       Position);
     Moved := false;
-    E.fInLined := true;
-    if not E.Canvas.FNewPath then
+    if not E.Canvas.FNewPath then // draw or discard at once, do not additionally queue
       if not pen.null then
-        E.Canvas.Stroke ;
+        E.Canvas.Stroke else
+        E.Canvas.NewPath;
      end;
    end;
   EMR_PIE: begin
@@ -10575,20 +10574,10 @@ begin
           brush.null := false;
         end;
         NULL_PEN: begin
-          if fInLined and ((pen.style<>PS_NULL) or not pen.null) then begin
-            fInLined := False;
-            if not pen.null then
-              Canvas.Stroke;
-          end;
           pen.style := PS_NULL;
           pen.null := true;
         end;
         WHITE_PEN, BLACK_PEN: begin
-          if fInLined and ((pen.color<>STOCKPENCOLOR[iObject]) or not pen.null) then begin
-            fInLined := False;
-            if not pen.null then
-              Canvas.Stroke;
-          end;
           pen.color := STOCKPENCOLOR[iObject];
           pen.null := false;
         end;
@@ -10598,13 +10587,6 @@ begin
       with Obj[iObject-1] do
       case Kind of // ignore any invalid reference
         OBJ_PEN: begin
-          if fInLined and
-            ((pen.color<>PenColor) or (pen.width<>PenWidth) or
-             (pen.style<>PenStyle)) then begin
-            fInLined := False;
-            if not pen.null then
-              Canvas.Stroke;
-          end;
           pen.null := (PenWidth<0) or (PenStyle=PS_NULL); // !! 0 means as thick as possible
           pen.color := PenColor;
           pen.width := PenWidth;
@@ -10670,10 +10652,6 @@ end;
 
 procedure TPdfEnum.NeedBrushAndPen;
 begin
-  if fInlined then begin
-    fInlined := false;
-    Canvas.Stroke;
-  end;
   NeedPen;
   with DC[nDC] do
   if not brush.null then
@@ -10741,11 +10719,6 @@ var ScaleXForm: XForm;
     xdim, ydim: Single;
     mx, my: Integer;
 begin
-  if fInlined then begin
-    fInlined := false;
-    if not DC[nDC].pen.null then
-      Canvas.Stroke;
-  end;
   with DC[nDC], Canvas do begin
     FViewSize := ViewSize;
     FViewOrg := ViewOrg;
@@ -11245,6 +11218,9 @@ begin
     if WithClip then begin
       Canvas.GRestore;
       fFillColor := -1; // force set drawing color
+      fStrokeColor := -1; // Q also resets pen color, width and dash style
+      fPenWidth := -1;
+      fPenStyle := -1;
     end;
     case Positioning of // reset to be done after Canvas.GRestore
     tpSetTextJustification:
