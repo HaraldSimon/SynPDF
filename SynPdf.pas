@@ -1688,6 +1688,7 @@ type
     procedure WorldPathRect(x1, y1, x2, y2, rx, ry: Single);
     procedure DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
     function WorldBoxI(const Box: TRect): TPdfBox;
+    function DeviceBoxI(const Box: TRect): TPdfBox;
     function RectI(Rect: TRect; Normalize: boolean): TPdfRect;
     procedure DrawXObjectPrepare(const AXObjectName: PDFString);
     // wrappers about offset calculation
@@ -7919,6 +7920,21 @@ begin
   result.Height := MaxY-MinY;
 end;
 
+// DeviceBoxI returns the PDF rectangle of a rectangle in device units, without window, viewport and world transform.
+
+function TPdfCanvas.DeviceBoxI(const Box: TRect): TPdfBox;
+var x1, y1, x2, y2: Single;
+begin
+  x1 := FOffsetXDef+Box.Left*FDevScaleX;
+  x2 := FOffsetXDef+(Box.Right-1)*FDevScaleX;
+  y1 := FPage.GetPageHeight-FOffsetYDef-Box.Top*FDevScaleY;
+  y2 := FPage.GetPageHeight-FOffsetYDef-(Box.Bottom-1)*FDevScaleY;
+  result.Left := Min(x1,x2);
+  result.Top := Min(y1,y2);
+  result.Width := Abs(x2-x1);
+  result.Height := Abs(y2-y1);
+end;
+
 // DrawXObjectWorld draws an image into the logical rectangle that the world transform turns into a parallelogram.
 
 procedure TPdfCanvas.DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
@@ -11685,17 +11701,34 @@ begin
 end;
 
 procedure TPdfEnum.ExtSelectClipRgn(data: PRgnDataHeader; iMode: DWord);
-var ExtClip: TRect;
+var Box: TPdfBox; // bounding rectangle of the region, it is in device units
+    Right, Bottom: Single;
 begin
   try
-    ExtClip := data^.rcBound;
+    Box := Canvas.DeviceBoxI(data^.rcBound);
     with DC[nDC] do
     case iMode of
       RGN_COPY: begin
-        ClipRgn := MetaRgn;
+        ClipRgn := IntersectClipRect(Box,MetaRgn);
         ClipRgnNull := False;
       end;
-    end;
+      RGN_AND: begin
+        if ClipRgnNull then
+          ClipRgn := MetaRgn;
+        ClipRgn := IntersectClipRect(Box,ClipRgn);
+        ClipRgnNull := False;
+      end;
+      RGN_OR, RGN_XOR: // without clipping everything stays visible, RGN_XOR approximated like RGN_OR
+        if not ClipRgnNull then begin
+          Right := Max(ClipRgn.Left+ClipRgn.Width,Box.Left+Box.Width);
+          Bottom := Max(ClipRgn.Top+ClipRgn.Height,Box.Top+Box.Height);
+          ClipRgn.Left := Min(ClipRgn.Left,Box.Left);
+          ClipRgn.Top := Min(ClipRgn.Top,Box.Top);
+          ClipRgn.Width := Right-ClipRgn.Left;
+          ClipRgn.Height := Bottom-ClipRgn.Top;
+          ClipRgn := IntersectClipRect(ClipRgn,MetaRgn);
+        end;
+    end; // RGN_DIFF is approximated by keeping the previous clipping
   except
     on E: Exception do ; // ignore any error (continue EMF enumeration)
   end;
