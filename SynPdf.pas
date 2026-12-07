@@ -5604,8 +5604,7 @@ var FInfoDictionary: TPdfDictionary;
 begin
   FInfoDictionary := TPdfDictionary.Create(FXref);
   FXref.AddObject(FInfoDictionary);
-  if fPDFProducer<>'' then // empty Producer without entry
-    FInfoDictionary.AddItemText('Producer', fPDFProducer);
+  // no Producer here, SaveToStreamDirectBegin sets it when saving
   FTrailer.Attributes.AddItem('Info', FInfoDictionary);
   FInfo := TPdfInfo.Create;
   FInfo.SetData(FInfoDictionary);
