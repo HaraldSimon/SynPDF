@@ -5922,7 +5922,7 @@ begin
   if not (fPDFA in [pdfaNone, pdfa3A, pdfa3B]) then // embedded files without PDF/A and with PDF/A-3a and 3b
     Exit;
 
-  if (not Assigned(Stream)) or (Description = '') or (DataType = '') then
+  if (not Assigned(Stream)) or (StreamName = '') or (Description = '') or (DataType = '') then // StreamName = '' added, otherwise key () and empty /F and /UF
     Exit;
 
   if fFileFormat<pdf16 then
