@@ -12150,7 +12150,7 @@ begin
     Canvas.RightToLeftText := (R.emrtext.fOptions and ETO_RTLREADING)<>0;
 {$endif}
     Canvas.BeginText;
-    if font.spec.angle<>0 then begin
+    if (font.spec.angle<>0) and not WorldRotated then begin // with world transform in the branch below
       a := font.spec.angle*cPIdiv180;
       acos := cos(a);
       asin := sin(a);
@@ -12161,16 +12161,21 @@ begin
         Canvas.I2Y(Posi.Y-Round(H*acos-W*asin)));
     end else
     if WorldRotated then begin
-      PosX := Posi.X-W; // reference point of the baseline in world coordinates; under GM_ADVANCED the top of the glyphs always points logically to -y, regardless of the mapping mode
-      PosY := Posi.Y-H;
+      a := font.spec.angle*cPIdiv180; // baseline logically (cos,-sin), top of the glyphs logically (-sin,-cos); under GM_ADVANCED regardless of the mapping mode
+      acos := cos(a);
+      asin := sin(a);
+      PosX := Posi.X-W*acos-H*asin; // reference point of the baseline in world coordinates
+      PosY := Posi.Y+W*asin-H*acos;
       PageSignX := 1;
       if (Canvas.fViewSize.cx<0)<>(Canvas.fWinSize.cx<0) then
         PageSignX := -1;
       PageSignY := 1;
       if (Canvas.fViewSize.cy<0)<>(Canvas.fWinSize.cy<0) then
         PageSignY := -1;
-      Canvas.SetTextMatrix(PageSignX*WorldTransform.eM11, -PageSignY*WorldTransform.eM12, // baseline: logical (1,0) through world and page, y points upwards in the PDF
-        -PageSignX*WorldTransform.eM21, PageSignY*WorldTransform.eM22, // top of the glyphs: logical (0,-1), as GDI under GM_ADVANCED
+      Canvas.SetTextMatrix(PageSignX*(acos*WorldTransform.eM11-asin*WorldTransform.eM21), // baseline through world and page, y points upwards in the PDF
+        -PageSignY*(acos*WorldTransform.eM12-asin*WorldTransform.eM22),
+        -PageSignX*(asin*WorldTransform.eM11+acos*WorldTransform.eM21), // top of the glyphs
+        PageSignY*(asin*WorldTransform.eM12+acos*WorldTransform.eM22),
         Canvas.I2X(PosX * WorldTransform.eM11 + PosY * WorldTransform.eM21 + WorldTransform.eDx),
         Canvas.I2Y(PosX * WorldTransform.eM12 + PosY * WorldTransform.eM22 + WorldTransform.eDy));
       PosX := 0;
