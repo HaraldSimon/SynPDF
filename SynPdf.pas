@@ -6204,6 +6204,12 @@ begin
     raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin called twice');
   if fSaved then // the objects are already written and their streams cleared
     raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin: document already saved');
+  if fPDFA in [pdfa1A, pdfa1B] then begin // PDF/A-1 is based on PDF 1.4 without optional content
+    if FUseOptionalContent then
+      raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin: PDF/A-1 does not allow optional content');
+    if fFileFormat>=pdf15 then
+      raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin: PDF/A-1 requires PDF 1.4');
+  end;
   fSaveToStreamWriter := TPdfWrite.Create(self,AStream); // create the writer first, then an invalid stream changes nothing
   fSaved := true; // only after the writer, otherwise a failure locks the document
   // write all objects to specified stream
