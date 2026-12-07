@@ -5792,10 +5792,13 @@ begin
     FMetaData.Attributes.AddItem('Subtype','XML');
     FMetaData.Attributes.AddItem('Type','Metadata');
     FMetaData.FFilter := '';
-    CatalogDictionary.AddItem('MarkInfo',TPdfRawText.Create('<</Marked true>>'));
+    if PDFA in [pdfa1A, pdfa2A, pdfa3A] then begin // only level A marks the file as tagged
+      CatalogDictionary.AddItem('MarkInfo',TPdfRawText.Create('<</Marked true>>'));
+      FStructTree := TPdfDictionary.Create(FXRef);
+      FStructTree.AddItem('Type','StructTreeRoot'); // required entry, ISO 32000-1 table 322
+      FRoot.Data.AddItem('StructTreeRoot',FStructTree);
+    end;
     CatalogDictionary.AddItem('Metadata',FMetadata);
-    FStructTree := TPdfDictionary.Create(FXRef);
-    FRoot.Data.AddItem('StructTreeRoot',FStructTree);
     NeedFileID := true;
   end;
   if NeedFileID then begin
