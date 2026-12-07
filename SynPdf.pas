@@ -9898,6 +9898,7 @@ type
     fClipBox: TPdfBox;
     fClipFont: TPdfFont;
     fClipFontSize, fClipWordSpace, fClipCharSpace, fClipLeading, fClipHorizontalScaling: Single;
+    fMiterLimit: Single; // last set miter limit, 0 without
     procedure SetFillColor(const Value: integer);
     procedure SetStrokeColor(const Value: integer);
   protected
@@ -10736,8 +10737,10 @@ begin
         PenStyle := elp.elpPenStyle and (PS_STYLE_MASK or PS_ENDCAP_MASK);
       end;
   EMR_SETMITERLIMIT:
-    if PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^>0 then // the record holds an integer, not a Single
+    if PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^>0 then begin // the record holds an integer, not a Single
       E.Canvas.SetMiterLimit(PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^);
+      E.fMiterLimit := PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^; // for CloseClip
+    end;
   EMR_SETMETARGN:
     E.SetMetaRgn;
   EMR_EXTSELECTCLIPRGN:
@@ -11791,6 +11794,8 @@ begin
   Canvas.FPage.FCharSpace := fClipCharSpace;
   Canvas.FPage.FLeading := fClipLeading;
   Canvas.FPage.FHorizontalScaling := fClipHorizontalScaling;
+  if fMiterLimit>0 then // Q also resets the miter limit
+    Canvas.SetMiterLimit(fMiterLimit);
   fFillColor := -1;
   fStrokeColor := -1;
   fPenWidth := -1;
