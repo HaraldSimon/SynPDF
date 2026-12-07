@@ -6994,7 +6994,7 @@ begin
     // an existing true type font has been specified
     FontIndex := AForceTTF else begin
     // handle use embedded fonts for standard fonts, if needed
-    if (fDoc.FCharSet=ANSI_CHARSET) and fDoc.StandardFontsReplace then begin
+    if (fDoc.FCharSet=ANSI_CHARSET) and fDoc.StandardFontsReplace and (fDoc.PDFA=pdfaNone) then begin // PDF/A requires embedded fonts, so no standard 14 substitution
       // standard/embedded fonts are WinAnsi only
       for f := low(f) to high(f) do
         if SameTextU(AName,STAND_FONTS_PDF[f]) or
