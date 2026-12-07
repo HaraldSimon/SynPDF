@@ -9053,11 +9053,13 @@ begin
           off := offset;
           break; // prefered specific ID
         end;
-  if (off=0) or (off and 1<>0) then
+  if off=0 then
     exit; // we handle only Microsoft platform
   i := LongRec(off).Lo; // offset swap to bswap conversion :)
   LongRec(off).Lo := LongRec(off).Hi;
   LongRec(off).Hi := i;
+  if off and 1<>0 then // check for an odd offset only after swapping, before the check hit bit 16
+    exit;
   if off>cardinal(Length(fcmap)*2) then
     exit; // avoid GPF
   fmt4 := Pointer(PtrUInt(fcmap)+off);
