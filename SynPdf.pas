@@ -5604,7 +5604,8 @@ var FInfoDictionary: TPdfDictionary;
 begin
   FInfoDictionary := TPdfDictionary.Create(FXref);
   FXref.AddObject(FInfoDictionary);
-  FInfoDictionary.AddItemText('Producer', fPDFProducer);
+  if fPDFProducer<>'' then // empty Producer without entry
+    FInfoDictionary.AddItemText('Producer', fPDFProducer);
   FTrailer.Attributes.AddItem('Info', FInfoDictionary);
   FInfo := TPdfInfo.Create;
   FInfo.SetData(FInfoDictionary);
@@ -6119,6 +6120,8 @@ const PDFACONFORMANCE: array[TPdfALevel] of PDFString = ('', 'A', 'B', 'A', 'B',
     end;
   end;
 
+var XmpProducer: RawUTF8; // pdf:Producer, empty for an empty Producer
+
 begin
   if fSaveToStreamWriter<>nil then
     raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin called twice');
@@ -6126,7 +6129,13 @@ begin
   if ForceModDate=0 then
     FInfo.ModDate := Now else
     FInfo.ModDate := ForceModDate;
-  FInfo.Data.AddItemTextUTF8('Producer', CurrentAnsiConvert.AnsiToUTF8(fPDFProducer)); // take the Producer from PDFProducer when saving
+  if fPDFProducer='' then begin // empty Producer without entry in the Info dictionary and in the XMP
+    FInfo.Data.RemoveItem('Producer');
+    XmpProducer := '';
+  end else begin
+    FInfo.Data.AddItemTextUTF8('Producer', CurrentAnsiConvert.AnsiToUTF8(fPDFProducer)); // take the Producer from PDFProducer when saving
+    XmpProducer := '<pdf:Producer>'+XmpEscape(CurrentAnsiConvert.AnsiToUTF8(fPDFProducer))+'</pdf:Producer>'; // Producer as UTF-8 like the other fields
+  end;
   FRoot.SaveOpenAction;
   // some PDF/A-1 requirements
   if PDFA<>pdfaNone then begin
@@ -6148,8 +6157,8 @@ begin
        Add(XmpEscape(StringToUTF8(Info.Subject))).Add('</rdf:li></rdf:Alt></dc:description>'+
       '</rdf:Description>'+
       '<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">'+
-      '<pdf:Keywords>').Add(XmpEscape(StringToUTF8(Info.Keywords))).Add('</pdf:Keywords>'+
-      '<pdf:Producer>').Add(XmpEscape(CurrentAnsiConvert.AnsiToUTF8(fPDFProducer))).Add('</pdf:Producer></rdf:Description>'+ // Producer as UTF-8 like the other fields
+      '<pdf:Keywords>').Add(XmpEscape(StringToUTF8(Info.Keywords))).Add('</pdf:Keywords>').
+       Add(XmpProducer).Add('</rdf:Description>'+ // XmpProducer built above
       '<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'+
       '<pdfaid:part>'+PDFAPART[PDFA]+'</pdfaid:part><pdfaid:conformance>'+PDFACONFORMANCE[PDFA]+'</pdfaid:conformance>'+
       '</rdf:Description>'+fPDFMetaDataExtention +'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>');
