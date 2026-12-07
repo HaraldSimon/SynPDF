@@ -10243,6 +10243,19 @@ begin
           pointer(PtrUInt(R)+offBmiSrc),pointer(PtrUInt(R)+offBitsSrc),
           @PEMRTransparentBLT(R)^.rclBounds, @PEMRTransparentBLT(R)^.xformSrc,
           SRCCOPY, PEMRTransparentBLT(R)^.dwRop); // dwRop stores the transparent color
+  EMR_SETDIBITSTODEVICE: // like StretchDIBits without stretching, only with all rows
+    with PEMRSetDIBitsToDevice(R)^ do
+      if (offBmiSrc<>0) and (offBitsSrc<>0) and (iStartScan=0) and
+         (int64(cScans)>=Abs(PBitmapInfo(PAnsiChar(R)+offBmiSrc)^.bmiHeader.biHeight)) then
+        E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxSrc,cySrc,integer(iUsageSrc),
+          PBitmapInfo(PAnsiChar(R)+offBmiSrc),PAnsiChar(R)+offBitsSrc,
+          @PEMRSetDIBitsToDevice(R)^.rclBounds, nil, SRCCOPY);
+  EMR_ALPHABLEND: // opaque without per-pixel alpha, the constant opacity is ignored
+    with PEMRAlphaBlend(R)^ do
+      if (offBmiSrc<>0) and (offBitsSrc<>0) and ((dwRop shr 24) and AC_SRC_ALPHA=0) then
+        E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxDest,cyDest,integer(iUsageSrc),
+          PBitmapInfo(PAnsiChar(R)+offBmiSrc),PAnsiChar(R)+offBitsSrc,
+          @PEMRAlphaBlend(R)^.rclBounds, @PEMRAlphaBlend(R)^.xformSrc, SRCCOPY);
   EMR_GDICOMMENT:
     with PEMRGDICOMMENT(R)^ do
       if cbData>1 then
