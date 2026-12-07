@@ -10458,7 +10458,20 @@ var E: TPdfEnum;
     R: TRect;
     Start: integer;
     StartFont: TPdfFont;
-    StartFontSize: Single;
+    StartFontSize, StartWordSpace, StartCharSpace, StartLeading, StartHorizontalScaling: Single;
+
+  // RestorePageState resets the remembered text state of the page, which the Q of the metafile restores in the PDF.
+
+  procedure RestorePageState;
+  begin
+    FPage.FFont := StartFont;
+    FPage.FFontSize := StartFontSize;
+    FPage.FWordSpace := StartWordSpace;
+    FPage.FCharSpace := StartCharSpace;
+    FPage.FLeading := StartLeading;
+    FPage.FHorizontalScaling := StartHorizontalScaling;
+  end;
+
 begin
   R.Left := 0;
   R.Top := 0;
@@ -10487,10 +10500,18 @@ begin
     Start := 0; // no half metafile in the page content after an exception
     StartFont := nil;
     StartFontSize := 0;
+    StartWordSpace := 0;
+    StartCharSpace := 0;
+    StartLeading := 0;
+    StartHorizontalScaling := 0;
     if FContents<>nil then begin
       Start := FContents.Writer.Position;
       StartFont := FPage.FFont;
       StartFontSize := FPage.FFontSize;
+      StartWordSpace := FPage.FWordSpace;
+      StartCharSpace := FPage.FCharSpace;
+      StartLeading := FPage.FLeading;
+      StartHorizontalScaling := FPage.FHorizontalScaling;
     end;
     GSave;
     try
@@ -10498,12 +10519,13 @@ begin
     except
       if FContents<>nil then begin
         FContents.Writer.RestorePosition(Start);
-        FPage.FFont := StartFont;
-        FPage.FFontSize := StartFontSize;
+        RestorePageState;
       end;
       raise;
     end;
     GRestore;
+    if FContents<>nil then
+      RestorePageState; // the Q restores the text state from before the metafile
   finally
     E.Free;
   end;
