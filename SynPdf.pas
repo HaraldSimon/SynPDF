@@ -5821,6 +5821,16 @@ const
 begin
   fLastOutline := nil;
   FreeDoc;
+  // otherwise pages, bookmarks and canvas references point to freed objects
+  fRawPages.Clear;
+  fBookMarks.Clear;
+  fMissingBookmarks.Clear;
+  FCanvas.FPage := nil;
+  FCanvas.FContents := nil;
+  FCanvas.FPageFontList := nil;
+  FOutputIntents := nil;
+  FMetaData := nil;
+  FStructTree := nil;
   FXref := TPdfXref.Create;
   FTrailer := TPdfTrailer.Create(FXref);
   FFontList := TList.Create;
