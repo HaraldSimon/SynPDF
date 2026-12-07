@@ -1633,8 +1633,10 @@ type
     // = XOff,YOff parameters specified in RenderMetaFile()
     FOffsetXDef, FOffsetYDef: Single;
     // WorldTransform factor and offs
-    FWorldFactorX, FWorldFactorY, FWorldOffsetX, FWorldOffsetY, FAngle,
-    FWorldCos, FWorldSin: single;
+    FWorldFactorX, FWorldFactorY, FWorldOffsetX, FWorldOffsetY: single;
+    // true for rotation, mirroring or shearing; then W2X and W2Y calculate with FWorldTransform
+    FWorldTransformed: boolean;
+    FWorldTransform: XForm;
     FDevScaleX, FDevScaleY: single;
     FWinSize, FViewSize: TSize;
     FWinOrg, FViewOrg: TPoint;
@@ -1680,6 +1682,11 @@ type
     function BoxI(Box: TRect; Normalize: boolean): TPdfBox; {$ifdef HASINLINE}inline;{$endif}
     // wrapper call I2X() and I2Y() for conversion
     procedure PointI(x, y: Single); {$ifdef HASINLINE}inline;{$endif}
+    function W2X(x, y: Single): Single;
+    function W2Y(x, y: Single): Single;
+    function WorldPenFactor: Single;
+    procedure WorldPathRect(x1, y1, x2, y2, rx, ry: Single);
+    procedure DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
     function RectI(Rect: TRect; Normalize: boolean): TPdfRect;
     procedure DrawXObjectPrepare(const AXObjectName: PDFString);
     // wrappers about offset calculation
@@ -7799,33 +7806,128 @@ begin
     (FWorldOffsetY + ViewOffsetY(Y) * GetWorldFactorY) * FDevScaleY
 end;
 
+// W2X returns the PDF x coordinate of a logical point, under rotation, mirroring or shearing via the full world transform.
+
+function TPdfCanvas.W2X(x, y: Single): Single;
+begin
+  if FWorldTransformed then
+    result := I2X(x*FWorldTransform.eM11+y*FWorldTransform.eM21+FWorldTransform.eDx) else
+    result := I2X(x);
+end;
+
+// W2Y returns the PDF y coordinate of a logical point, under rotation, mirroring or shearing via the full world transform.
+
+function TPdfCanvas.W2Y(x, y: Single): Single;
+begin
+  if FWorldTransformed then
+    result := I2Y(x*FWorldTransform.eM12+y*FWorldTransform.eM22+FWorldTransform.eDy) else
+    result := I2Y(y);
+end;
+
+// WorldPenFactor returns the scale of the world transform for line widths.
+
+function TPdfCanvas.WorldPenFactor: Single;
+begin
+  if FWorldTransformed then
+    with FWorldTransform do
+      result := Sqrt(Abs(eM11*eM22-eM12*eM21)) else
+    result := GetWorldFactorX;
+end;
+
+// WorldPathRect creates a rectangle with elliptic corners as closed path, point by point through the world transform.
+
+procedure TPdfCanvas.WorldPathRect(x1, y1, x2, y2, rx, ry: Single);
+const K = 0.5523; // distance of the Bezier control points for a quarter circle
+var t: Single;
+begin
+  if x2<x1 then begin
+    t := x1;
+    x1 := x2;
+    x2 := t;
+  end;
+  if y2<y1 then begin
+    t := y1;
+    y1 := y2;
+    y2 := t;
+  end;
+  rx := Min(Abs(rx),(x2-x1)/2);
+  ry := Min(Abs(ry),(y2-y1)/2);
+  if (rx<=0) or (ry<=0) then begin
+    MoveTo(W2X(x1,y1),W2Y(x1,y1));
+    LineTo(W2X(x2,y1),W2Y(x2,y1));
+    LineTo(W2X(x2,y2),W2Y(x2,y2));
+    LineTo(W2X(x1,y2),W2Y(x1,y2));
+  end else begin
+    MoveTo(W2X(x2,y1+ry),W2Y(x2,y1+ry));
+    if y2-ry>y1+ry then
+      LineTo(W2X(x2,y2-ry),W2Y(x2,y2-ry));
+    CurveToC(W2X(x2,y2-ry+K*ry),W2Y(x2,y2-ry+K*ry),W2X(x2-rx+K*rx,y2),W2Y(x2-rx+K*rx,y2),
+      W2X(x2-rx,y2),W2Y(x2-rx,y2));
+    if x1+rx<x2-rx then
+      LineTo(W2X(x1+rx,y2),W2Y(x1+rx,y2));
+    CurveToC(W2X(x1+rx-K*rx,y2),W2Y(x1+rx-K*rx,y2),W2X(x1,y2-ry+K*ry),W2Y(x1,y2-ry+K*ry),
+      W2X(x1,y2-ry),W2Y(x1,y2-ry));
+    if y2-ry>y1+ry then
+      LineTo(W2X(x1,y1+ry),W2Y(x1,y1+ry));
+    CurveToC(W2X(x1,y1+ry-K*ry),W2Y(x1,y1+ry-K*ry),W2X(x1+rx-K*rx,y1),W2Y(x1+rx-K*rx,y1),
+      W2X(x1+rx,y1),W2Y(x1+rx,y1));
+    if x1+rx<x2-rx then
+      LineTo(W2X(x2-rx,y1),W2Y(x2-rx,y1));
+    CurveToC(W2X(x2-rx+K*rx,y1),W2Y(x2-rx+K*rx,y1),W2X(x2,y1+ry-K*ry),W2Y(x2,y1+ry-K*ry),
+      W2X(x2,y1+ry),W2Y(x2,y1+ry));
+  end;
+  ClosePath;
+end;
+
+// DrawXObjectWorld draws an image into the logical rectangle that the world transform turns into a parallelogram.
+
+procedure TPdfCanvas.DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
+var x0, y0: Single;
+begin
+  DrawXObjectPrepare(AXObjectName);
+  GSave;
+  if Clip<>nil then begin
+    Rectangle(Clip^.Left,Clip^.Top,Clip^.Width,Clip^.Height);
+    self.Clip;
+    NewPath;
+    fNewPath := False;
+  end;
+  x0 := W2X(x,y+h); // lower left corner of the image
+  y0 := W2Y(x,y+h);
+  ConcatToCTM(W2X(x+w,y+h)-x0,W2Y(x+w,y+h)-y0,W2X(x,y)-x0,W2Y(x,y)-y0,x0,y0);
+  ExecuteXObject(AXObjectName);
+  GRestore;
+end;
+
 procedure TPdfCanvas.LineToI(x, y: integer);
 begin
-  LineTo(I2X(X),I2Y(Y));
+  LineTo(W2X(X,Y),W2Y(X,Y)); // through the world transform
 end;
 
 procedure TPdfCanvas.MoveToI(x, y: integer);
 begin
-  MoveTo(I2X(X),I2Y(Y));
+  MoveTo(W2X(X,Y),W2Y(X,Y)); // through the world transform
 end;
 
 procedure TPdfCanvas.CurveToCI(x1, y1, x2, y2, x3, y3: integer);
 begin
-  CurveToC(I2X(x1),I2Y(y1),I2X(x2),I2Y(y2),I2X(x3),I2Y(y3));
+  CurveToC(W2X(x1,y1),W2Y(x1,y1),W2X(x2,y2),W2Y(x2,y2),W2X(x3,y3),W2Y(x3,y3)); // through the world transform
 end;
 
 procedure TPdfCanvas.MoveToI(x, y: Single);
 begin
-  MoveTo(I2X(X),I2Y(Y));
+  MoveTo(W2X(X,Y),W2Y(X,Y)); // through the world transform
 end;
 
 procedure TPdfCanvas.LineToI(x, y: Single);
 begin
-  LineTo(I2X(X),I2Y(Y));
+  LineTo(W2X(X,Y),W2Y(X,Y)); // through the world transform
 end;
 
 procedure TPdfCanvas.RoundRectI(x1, y1, x2, y2, cx, cy: integer);
 begin
+  if FWorldTransformed then // rotated as path
+    WorldPathRect(x1,y1,x2,y2,cx/2,cy/2) else
   RoundRect(I2X(x1),I2Y(y1),I2X(x2),I2Y(y2),
     cx * FDevScaleX * GetWorldFactorX,-cy * FDevScaleY * GetWorldFactorY);
 end;
@@ -7840,14 +7942,14 @@ begin
     for I := 0 to High(res) do
       with res[i] do
       case res of
-        caMoveto:
-          MoveTo(I2X(pts[0].x), i2y(pts[0].y));
+        caMoveto: // all points through the world transform
+          MoveTo(W2X(pts[0].x,pts[0].y), W2Y(pts[0].x,pts[0].y));
         caLine:
-          LineTo(I2X(pts[0].x), i2y(pts[0].y));
+          LineTo(W2X(pts[0].x,pts[0].y), W2Y(pts[0].x,pts[0].y));
         caCurve:
-          CurveToC(I2X(pts[0].x), i2y(pts[0].y),
-            I2X(pts[1].x), i2y(pts[1].y),
-            I2X(pts[2].x), i2y(pts[2].y));
+          CurveToC(W2X(pts[0].x,pts[0].y), W2Y(pts[0].x,pts[0].y),
+            W2X(pts[1].x,pts[1].y), W2Y(pts[1].x,pts[1].y),
+            W2X(pts[2].x,pts[2].y), W2Y(pts[2].x,pts[2].y));
         caPosition: begin
           position.x := Round(pts[0].x);
           position.y := Round(pts[0].y);
@@ -7858,7 +7960,7 @@ end;
 
 procedure TPdfCanvas.PointI(x, y: Single);
 begin
-  Rectangle(I2X(X),I2Y(Y),1E-2,1E-2); //smalest difference 1E-2 because of rounding to two decimals
+  Rectangle(W2X(X,Y),W2Y(X,Y),1E-2,1E-2); //smalest difference 1E-2 because of rounding to two decimals; through the world transform
 end;
 
 function TPdfCanvas.BoxI(Box: TRect; Normalize: boolean): TPdfBox;
@@ -10059,7 +10161,6 @@ function EnumEMFFunc(DC: HDC; var Table: THandleTable; R: PEnhMetaRecord;
 var i: integer;
     InitTransX: XForm;
     polytypes: PByteArray;
-    BmiCopy: RawByteString; // change the bitmap header without changing the metafile
 begin
   result := true;
   if not EmfRecordValid(R) then // do not read fields and offsets beyond the record
@@ -10178,6 +10279,12 @@ begin
   end;
   EMR_RECTANGLE, EMR_ELLIPSE: begin
     E.NeedBrushAndPen;
+    if E.Canvas.FWorldTransformed then // rotated as path through the world transform
+      with PEMRRectangle(R)^.rclBox do
+        if R^.iType=EMR_RECTANGLE then
+          E.Canvas.WorldPathRect(Left,Top,Right,Bottom,0,0) else
+          E.Canvas.WorldPathRect(Left,Top,Right,Bottom,(Right-Left)/2,(Bottom-Top)/2)
+    else
     with E.Canvas.BoxI(PEMRRectangle(R)^.rclBox,true) do
     case R^.iType of
       EMR_RECTANGLE: E.Canvas.Rectangle(Left,Top,Width,Height);
@@ -10525,12 +10632,8 @@ begin
   EMR_STRETCHDIBITS:
     with PEMRStretchDIBits(R)^ do // only handle RGB bitmaps (no palette)
       if (offBmiSrc<>0) and (offBitsSrc<>0) and (cbBmiSrc>=SizeOf(TBitmapInfoHeader)) then begin
-        SetString(BmiCopy,PAnsiChar(PtrUInt(R)+offBmiSrc),cbBmiSrc); // copy, otherwise each rendering flips biHeight in the metafile
-        if WorldTransform.eM22 < 0 then
-          with PBitmapInfo(BmiCopy)^ do
-            bmiHeader.biHeight := -bmiHeader.biHeight;
-        E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxDest,cyDest,iUsageSrc,
-          pointer(BmiCopy),pointer(PtrUInt(R)+offBitsSrc),
+        E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxDest,cyDest,iUsageSrc, // biHeight unchanged, the world transform does the mirroring
+          pointer(PtrUInt(R)+offBmiSrc),pointer(PtrUInt(R)+offBitsSrc),
           @PEMRStretchDIBits(R)^.rclBounds, nil, PEMRStretchDIBits(R)^.dwRop);
       end;
   EMR_TRANSPARENTBLT:
@@ -10763,6 +10866,7 @@ begin
     if FContents<>nil then
       RestorePageState; // the Q restores the text state from before the metafile
   finally
+    FWorldTransformed := false; // the world transform applies only within the metafile
     E.Free;
   end;
 end;
@@ -10847,6 +10951,11 @@ begin
       NormalizeRect(R);
       Box := BoxI(R,true);
       ClipRc := GetClipRect;
+      if FWorldTransformed then // rotated via the world transform; MetaRgn alone does not clip, GDI enters rotated images too tightly into the bounds
+        if not Self.DC[Self.nDC].ClipRgnNull and (ClipRc.Width>0) and (ClipRc.Height>0) then
+          DrawXObjectWorld(xd,yd,wd,hd,@ClipRc,Doc.CreateOrGetImage(B,nil,nil)) else
+          DrawXObjectWorld(xd,yd,wd,hd,nil,Doc.CreateOrGetImage(B,nil,nil))
+      else
       if (ClipRc.Width>0) and (ClipRc.Height>0) then
         Doc.CreateOrGetImage(B, @Box, @ClipRc) else // use cliping
         Doc.CreateOrGetImage(B, @Box, nil);
@@ -10980,6 +11089,11 @@ begin
       NormalizeRect(Rc);
       Box := Canvas.BoxI(Rc,true);
       ClipRc := GetClipRect;
+      if Canvas.FWorldTransformed then // rotated via the world transform, MetaRgn alone does not clip
+        if not DC[nDC].ClipRgnNull and (ClipRc.Width>0) and (ClipRc.Height>0) then
+          Canvas.DrawXObjectWorld(R.xDest,R.yDest,R.cxDest,R.cyDest,@ClipRc,Name) else
+          Canvas.DrawXObjectWorld(R.xDest,R.yDest,R.cxDest,R.cyDest,nil,Name)
+      else
       if (ClipRc.Width>0) and (ClipRc.Height>0) then
         Canvas.DrawXObjectEx(Box.Left,Box.Top,Box.Width,Box.Height,
           ClipRc.Left,ClipRc.Top,ClipRc.Width,ClipRc.Height,Name) else
@@ -11136,6 +11250,8 @@ begin
     exit;
   Canvas.NewPath;
   FillColor := DC[nDC].brush.color;
+  if Canvas.FWorldTransformed then // rotated as path through the world transform
+    Canvas.WorldPathRect(Rect.Left,Rect.Top,Rect.Right,Rect.Bottom,0,0) else
   with Canvas.BoxI(Rect,true) do
     Canvas.Rectangle(Left,Top,Width,Height);
   Canvas.Fill;
@@ -11306,10 +11422,10 @@ begin
       end;
       fPenStyle := pen.style;
     end;
-    if pen.width * Canvas.GetWorldFactorX * Canvas.FDevScaleX<>fPenWidth then begin
+    if pen.width * Canvas.WorldPenFactor * Canvas.FDevScaleX<>fPenWidth then begin // scale also under rotation
       if pen.width=0 then
-        fPenWidth := Canvas.GetWorldFactorX * Canvas.FDevScaleX else
-        fPenWidth := pen.width * Canvas.GetWorldFactorX * Canvas.FDevScaleX;
+        fPenWidth := Canvas.WorldPenFactor * Canvas.FDevScaleX else
+        fPenWidth := pen.width * Canvas.WorldPenFactor * Canvas.FDevScaleX;
       Canvas.SetLineWidth(fPenWidth * Canvas.FFactorX);
     end;
   end else begin
@@ -11445,30 +11561,16 @@ begin
       FWorldFactorY := ScaleXForm.eM22;
       FWorldOffsetX := WorldTransform.eDx;
       FWorldOffsetY := WorldTransform.eDy;
+      FWorldTransformed := false;
     end
     else
-    if (ScaleXForm.eM22 = ScaleXForm.eM11) and
-       (ScaleXForm.eM21 = -ScaleXForm.eM12) then
-    begin // Rotate
-      FAngle := ArcSin(ScaleXForm.eM12) * c180divPI;
-      FWorldCos := ScaleXForm.eM11;
-      FWorldSin := ScaleXForm.eM12;
-    end
-    else
-    if (ScaleXForm.eM11 = 0) and
-       (ScaleXForm.eM22 = 0) and
-       ((ScaleXForm.eM12 <> 0) or
-       (ScaleXForm.eM21 <> 0)) then
-    begin //Shear
-
-    end
-    else
-    if ((ScaleXForm.eM11 < 0) or
-        (ScaleXForm.eM22 < 0)) and
-       (ScaleXForm.eM12 = 0) and
-       (ScaleXForm.eM21 = 0) then
-    begin //Reflection
-
+    begin // rotation, mirroring and shearing via the full matrix in W2X and W2Y
+      FWorldFactorX := 1;
+      FWorldFactorY := 1;
+      FWorldOffsetX := 0;
+      FWorldOffsetY := 0;
+      FWorldTransformed := true;
+      FWorldTransform := ScaleXForm;
     end;
   end;
 end;
@@ -11570,6 +11672,7 @@ var nspace,i: integer;
     CodePage: cardinal;
     WorldRotated: boolean; // text matrix from the world transform
     PageSignX, PageSignY: integer; // -1 if the mapping mode inverts x or y, e.g. y upwards with MM_LOMETRIC
+    ClipWorld: boolean; // clipping from rcl through the world transform
     wW, measW, W,H,hscale: Single;
     DX: PIntegerArray; // not handled during drawing yet
     Posi: TPoint;
@@ -11658,9 +11761,7 @@ begin
     APDFFont := Canvas.SetFont(Canvas.FDoc.FDC, font.LogFont, ASize);
     // calculate coordinates
     Positioning := Canvas.fUseMetaFileTextPositioning;
-    WorldRotated := (WorldTransform.eM11 = WorldTransform.eM22) and // rotations only, pure scaling is part of GetWorldFactorX/Y and the font size
-       (WorldTransform.eM12 = -WorldTransform.eM21) and
-       ((WorldTransform.eM12<>0) or (WorldTransform.eM11<=0));
+    WorldRotated := Canvas.FWorldTransformed; // not for pure scaling, it is part of GetWorldFactorX/Y and the font size
     if (R.emrtext.fOptions and ETO_GLYPH_INDEX<>0) then
       measW := 0 else begin
       AWidth := 0;
@@ -11752,9 +11853,11 @@ begin
       Posi := Position else
       Posi := R.emrtext.ptlReference;
     // detect clipping
+    ClipWorld := false;
     if Canvas.fUseMetaFileTextClipping<>tcNeverClip then begin
       with R.emrtext.rcl do
         WithClip := (Right>Left) and (Bottom>Top);
+      ClipWorld := WithClip and Canvas.FWorldTransformed; // rcl is logical, the other clippings are not
       if WithClip then
         ClipRect := Canvas.BoxI(R.emrtext.rcl,true) else begin
         if Canvas.fUseMetaFileTextClipping=tcClipExplicit then
@@ -11785,8 +11888,12 @@ begin
     if WithClip then begin
       Canvas.GSave;
       Canvas.NewPath;
-      Canvas.Rectangle(ClipRect.Left,ClipRect.Top,ClipRect.Width,ClipRect.Height);
-      Canvas.ClosePath;
+      if ClipWorld then
+        with R.emrtext.rcl do
+          Canvas.WorldPathRect(Left,Top,Right,Bottom,0,0) else begin
+        Canvas.Rectangle(ClipRect.Left,ClipRect.Top,ClipRect.Width,ClipRect.Height);
+        Canvas.ClosePath;
+      end;
       Canvas.Clip;
       if bOpaque then begin
         FillRectangle(backRect,false);
