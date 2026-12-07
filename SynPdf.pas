@@ -1510,6 +1510,10 @@ type
     // NewDoc method, therefore will erase all previous content and pages
     // (including Info properties)
     property PDFA: TPdfALevel read fPDFA write SetPDFA;
+    /// the structure tree root of a tagged document (PDF/A level A), nil otherwise
+    // - an indirect object: add structure elements to its K entry
+    // - it is recreated by NewDoc, e.g. when PDFA is set
+    property StructTreeRoot: TPdfDictionary read FStructTree; // fill the structure tree instead of replacing it
     {$ifndef USE_PDFALEVEL}
     /// is TRUE if the file was created in order to be PDF/A-1 compliant
     // - set APDFA1 parameter to true for Create constructor in order to use it
@@ -5875,6 +5879,7 @@ begin
     if PDFA in [pdfa1A, pdfa2A, pdfa3A] then begin // only level A marks the file as tagged
       CatalogDictionary.AddItem('MarkInfo',TPdfRawText.Create('<</Marked true>>'));
       FStructTree := TPdfDictionary.Create(FXRef);
+      FXref.AddObject(FStructTree); // indirect, so that structure elements can refer to it with /P
       FStructTree.AddItem('Type','StructTreeRoot'); // required entry, ISO 32000-1 table 322
       FRoot.Data.AddItem('StructTreeRoot',FStructTree);
     end;
