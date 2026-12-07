@@ -1687,6 +1687,7 @@ type
     function WorldPenFactor: Single;
     procedure WorldPathRect(x1, y1, x2, y2, rx, ry: Single);
     procedure DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
+    function WorldBoxI(const Box: TRect): TPdfBox;
     function RectI(Rect: TRect; Normalize: boolean): TPdfRect;
     procedure DrawXObjectPrepare(const AXObjectName: PDFString);
     // wrappers about offset calculation
@@ -7879,6 +7880,45 @@ begin
   ClosePath;
 end;
 
+// WorldBoxI returns the PDF rectangle like BoxI, under rotation, mirroring or shearing the bounding rectangle of the four corners.
+
+function TPdfCanvas.WorldBoxI(const Box: TRect): TPdfBox;
+var x, y, MinX, MinY, MaxX, MaxY: Single;
+    i: integer;
+begin
+  if not FWorldTransformed then begin
+    result := BoxI(Box,true);
+    exit;
+  end;
+  MinX := 0;
+  MinY := 0;
+  MaxX := 0;
+  MaxY := 0;
+  for i := 0 to 3 do begin
+    if i and 1=0 then
+      x := Box.Left else
+      x := Box.Right-1;
+    if i and 2=0 then
+      y := Box.Top else
+      y := Box.Bottom-1;
+    if i=0 then begin
+      MinX := W2X(x,y);
+      MaxX := MinX;
+      MinY := W2Y(x,y);
+      MaxY := MinY;
+    end else begin
+      MinX := Min(MinX,W2X(x,y));
+      MaxX := Max(MaxX,W2X(x,y));
+      MinY := Min(MinY,W2Y(x,y));
+      MaxY := Max(MaxY,W2Y(x,y));
+    end;
+  end;
+  result.Left := MinX;
+  result.Top := MinY;
+  result.Width := MaxX-MinX;
+  result.Height := MaxY-MinY;
+end;
+
 // DrawXObjectWorld draws an image into the logical rectangle that the world transform turns into a parallelogram.
 
 procedure TPdfCanvas.DrawXObjectWorld(x, y, w, h: integer; Clip: PPdfBox; const AXObjectName: PDFString);
@@ -10681,7 +10721,7 @@ begin
     if PEMRExtSelectClipRgn(R)^.iMode=RGN_COPY then
       ClipRgnNull := true; // without region data RGN_COPY resets the clipping
   EMR_INTERSECTCLIPRECT:
-    ClipRgn := E.IntersectClipRect(E.Canvas.BoxI(PEMRIntersectClipRect(r)^.rclClip,true),ClipRgn);
+    ClipRgn := E.IntersectClipRect(E.Canvas.WorldBoxI(PEMRIntersectClipRect(r)^.rclClip),ClipRgn); // bounding rectangle under rotation
   EMR_SETMAPMODE:
     MappingMode := PEMRSetMapMode(R)^.iMode;
   EMR_BEGINPATH: begin
