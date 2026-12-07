@@ -9785,6 +9785,7 @@ function EnumEMFFunc(DC: HDC; var Table: THandleTable; R: PEnhMetaRecord;
 var i: integer;
     InitTransX: XForm;
     polytypes: PByteArray;
+    BmiCopy: RawByteString; // change the bitmap header without changing the metafile
 begin
   result := true;
   with E.DC[E.nDC] do
@@ -10226,12 +10227,13 @@ begin
   end;
   EMR_STRETCHDIBITS:
     with PEMRStretchDIBits(R)^ do // only handle RGB bitmaps (no palette)
-      if (offBmiSrc<>0) and (offBitsSrc<>0) then begin
+      if (offBmiSrc<>0) and (offBitsSrc<>0) and (cbBmiSrc>=SizeOf(TBitmapInfoHeader)) then begin
+        SetString(BmiCopy,PAnsiChar(PtrUInt(R)+offBmiSrc),cbBmiSrc); // copy, otherwise each rendering flips biHeight in the metafile
         if WorldTransform.eM22 < 0 then
-          with PBitmapInfo(PtrUInt(R)+offBmiSrc)^ do
+          with PBitmapInfo(BmiCopy)^ do
             bmiHeader.biHeight := -bmiHeader.biHeight;
         E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxDest,cyDest,iUsageSrc,
-          pointer(PtrUInt(R)+offBmiSrc),pointer(PtrUInt(R)+offBitsSrc),
+          pointer(BmiCopy),pointer(PtrUInt(R)+offBitsSrc),
           @PEMRStretchDIBits(R)^.rclBounds, nil, PEMRStretchDIBits(R)^.dwRop);
       end;
   EMR_TRANSPARENTBLT:
