@@ -4577,10 +4577,22 @@ begin
   result := self;
 end;
 
+// CheckPdfReal rejects numbers that do not fit as PDF number into the 32 byte reserve of the buffer
+procedure CheckPdfReal(Value: TSynExtended);
+var d: double;
+begin
+  d := Value;
+  if ((PInt64(@d)^ shr 52) and $7FF=$7FF) or (Abs(d)>=1E15) then // NaN, infinite or too large
+    raise EPdfInvalidValue.CreateFmt('Invalid PDF number %g',[Value]);
+end;
+
 function TPdfWrite.Add(Value: TSynExtended): TPdfWrite;
 var Buffer: ShortString;
     L: integer;
 begin
+  CheckPdfReal(Value);
+  if Abs(Value)>32767 then
+    Value := Round(Value); // PDF/A-1 allows real numbers only up to +/-32767, integers up to 2^31
   if BEnd-B<=32 then
     Save;
   str(Value:0:2,Buffer);
@@ -4775,6 +4787,9 @@ function TPdfWrite.AddWithSpace(Value: TSynExtended): TPdfWrite;
 var Buffer: ShortString;
     L: integer;
 begin
+  CheckPdfReal(Value);
+  if Abs(Value)>32767 then
+    Value := Round(Value); // PDF/A-1 allows real numbers only up to +/-32767, integers up to 2^31
   if BEnd-B<=32 then
     Save;
   // Value := Trunc(Value * 100 + 0.5) / 100; // 2 decim rounding done by str()
@@ -4808,6 +4823,13 @@ function TPdfWrite.AddWithSpace(Value: TSynExtended; Decimals: cardinal): TPdfWr
 var Buffer: ShortString;
     L: integer;
 begin
+  CheckPdfReal(Value);
+  if Decimals>10 then // more digits do not fit into the reserve of the buffer
+    raise EPdfInvalidValue.CreateFmt('Invalid PDF number decimals %d',[Decimals]);
+  if Abs(Value)>32767 then begin // PDF/A-1 allows real numbers only up to +/-32767, integers up to 2^31
+    Value := Round(Value);
+    Decimals := 0;
+  end;
   if BEnd-B<=32 then
     Save;
   str(Value:0:Decimals,Buffer);
