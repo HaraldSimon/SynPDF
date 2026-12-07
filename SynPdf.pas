@@ -6492,6 +6492,7 @@ var J: TJpegImage;
     y,w,h,row: integer;
     nPals: cardinal;
     Pals: array of TPaletteEntry;
+    TransparentColor: TColor;
 const PERROW: array[TPixelFormat] of byte = (0,1,4,8,15,16,24,32,0);
   procedure DoHash(bits: pointer; size: Integer);
   begin
@@ -6527,6 +6528,10 @@ begin
     row := BytesPerScanline(w,row,32);
     for y := 0 to h-1 do
       DoHash(B.ScanLine[y],row);
+    if B.TransparentMode=tmFixed then begin // the mask from the transparent color belongs to the image
+      TransparentColor := B.TransparentColor;
+      DoHash(@TransparentColor,sizeof(TransparentColor));
+    end;
     result := GetXObjectImageName(Hash,w,h); // search for matching image
   end;
   if result='' then begin
