@@ -10720,8 +10720,13 @@ begin
       E.ExtSelectClipRgn(@PEMRExtSelectClipRgn(R)^.RgnData[0],PEMRExtSelectClipRgn(R)^.iMode) else
     if PEMRExtSelectClipRgn(R)^.iMode=RGN_COPY then
       ClipRgnNull := true; // without region data RGN_COPY resets the clipping
-  EMR_INTERSECTCLIPRECT:
+  EMR_INTERSECTCLIPRECT: begin
+    if ClipRgnNull then begin // without region the whole area applies
+      ClipRgn := MetaRgn;
+      ClipRgnNull := false;
+    end;
     ClipRgn := E.IntersectClipRect(E.Canvas.WorldBoxI(PEMRIntersectClipRect(r)^.rclClip),ClipRgn); // bounding rectangle under rotation
+  end;
   EMR_SETMAPMODE:
     MappingMode := PEMRSetMapMode(R)^.iMode;
   EMR_BEGINPATH: begin
