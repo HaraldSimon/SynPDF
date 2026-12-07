@@ -1218,6 +1218,7 @@ type
     procedure SetDefaultPageHeight(const Value: cardinal);
     procedure SetDefaultPageWidth(const Value: cardinal);
     procedure SetUseOptionalContent(const Value: boolean);
+    procedure SetUseOutlines(const Value: boolean);
     procedure SetPDFA(const Value: TPdfALevel);
     {$ifndef USE_PDFALEVEL}
     function  GetPDFA1: boolean;
@@ -1425,7 +1426,7 @@ type
     property EmbeddedWholeTTF: boolean read fEmbeddedWholeTTF write fEmbeddedWholeTTF;
     /// used to define if the PDF document will use outlines
     // - must be set to TRUE before any use of the OutlineRoot property
-    property UseOutlines: boolean read FUseoutlines write FUseoutlines;
+    property UseOutlines: boolean read FUseoutlines write SetUseOutlines; // the setter creates the outline also after the constructor
     // used to define if the PDF document will use optional content (layers)
     // - will also force PDF 1.5 as minimal file format
     // - must be set to TRUE before calling NewDoc
@@ -5812,6 +5813,7 @@ begin
   FRoot.SetData(CatalogDictionary);
   FRoot.PageLayout := plSinglePage;
   FObjectList.Add(FRoot);
+  FOutlineRoot := nil; // FreeDoc has freed the old outline, SetUseOutlines checks for nil
   if UseOutlines then begin
     FOutlineRoot := TPdfOutlineRoot.Create(Self);
     FRoot.Data.AddItem('Outlines', FOutlineRoot.Data);
@@ -6693,6 +6695,17 @@ procedure TPdfDocument.SetUseOptionalContent(const Value: boolean);
 begin
   FUseOptionalContent := Value;
   NewDoc;
+end;
+
+// SetUseOutlines creates the outline when switched on after the constructor; before, FOutlineRoot stayed nil and saving crashed.
+
+procedure TPdfDocument.SetUseOutlines(const Value: boolean);
+begin
+  FUseOutlines := Value;
+  if Value and (FOutlineRoot=nil) and (FRoot<>nil) then begin
+    FOutlineRoot := TPdfOutlineRoot.Create(Self);
+    FRoot.Data.AddItem('Outlines', FOutlineRoot.Data);
+  end;
 end;
 
 procedure TPdfDocument.SetPDFA(const Value: TPdfALevel);
