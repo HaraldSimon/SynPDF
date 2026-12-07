@@ -1196,6 +1196,7 @@ type
     fFileFormat: TPdfFileFormat;
     fPDFA: TPdfALevel;
     fSaveToStreamWriter: TPdfWrite;
+    fSaved: boolean; // true as soon as SaveToStreamDirectBegin writes objects; a second save would result in a broken file
     {$ifdef USE_PDFSECURITY}
     fEncryption: TPdfEncryption;
     fFileID: TMD5Digest;
@@ -5801,6 +5802,7 @@ begin
   FXObjectList := TPdfArray.Create(FXref);
   FXObjectList.FSaveAtTheEnd := true;
   FObjectList := TList.Create;
+  fSaved := false;
   FRoot := TPdfCatalog.Create;
   FRoot.FOwner := self;
   CatalogDictionary := TPdfDictionary.Create(FXref);
@@ -6073,9 +6075,15 @@ end;
 
 function TPdfDocument.SaveToFile(const aFileName: TFileName): boolean;
 var FS: TFileStream;
+    Created: boolean;
 begin
+  result := false;
+  if fSaved then // a second save would empty the previously written file
+    exit;
+  Created := false;
   try
     FS := TFileStream.Create(aFileName,fmCreate);
+    Created := true;
     try
       SaveToStream(FS);
       result := true;
@@ -6086,6 +6094,8 @@ begin
     on E: Exception do // error on file creation (opened in reader?)
       result := false;
   end;
+  if Created and not result then
+    SysUtils.DeleteFile(aFileName); // leave no empty or half written file
 end;
 
 procedure TPdfDocument.SaveToStreamDirectBegin(AStream: TStream;
@@ -6154,6 +6164,10 @@ var XmpProducer: RawUTF8; // pdf:Producer, empty for an empty Producer
 begin
   if fSaveToStreamWriter<>nil then
     raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin called twice');
+  if fSaved then // the objects are already written and their streams cleared
+    raise EPdfInvalidOperation.Create('SaveToStreamDirectBegin: document already saved');
+  fSaveToStreamWriter := TPdfWrite.Create(self,AStream); // create the writer first, then an invalid stream changes nothing
+  fSaved := true; // only after the writer, otherwise a failure locks the document
   // write all objects to specified stream
   if ForceModDate=0 then
     FInfo.ModDate := Now else
@@ -6206,7 +6220,6 @@ begin
       '</rdf:Description>'+fPDFMetaDataExtention +'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>');
   end;
   // write beginning of the content
-  fSaveToStreamWriter := TPdfWrite.Create(self,AStream);
   fSaveToStreamWriter.Add(PDFHEADER[fFileformat]);
 end;
 
