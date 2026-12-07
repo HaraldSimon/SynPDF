@@ -5773,6 +5773,7 @@ begin
       fFileFormat := pdf15;
     Dico := TPdfDictionary.Create(FXRef);
     DicoD := TPdfDictionary.Create(FXRef);
+    DicoD.AddItemText('Name','Default'); // PDF/A-2 and -3 require a name for each configuration (ISO 19005-2, 6.9)
     DicoD.AddItem('BaseState','ON');  // must be ON in default configuration
     DicoD.AddItem('OFF',TPDFArray.Create(FXRef));
     DicoD.AddItem('Order',TPDFArray.Create(FXRef));
