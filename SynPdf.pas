@@ -8062,7 +8062,7 @@ var FDictionary: TPdfDictionary;
     V: TPdfViewerPreference;
 begin
   result := [];
-  FDictionary := FData.PdfDictionaryByName('ViewerPreference');
+  FDictionary := FData.PdfDictionaryByName('ViewerPreferences'); // key with s as when writing
   if FDictionary<>nil then
     for V := low(V) to high(V) do
       if FDictionary.PdfBooleanByName(PDF_PAGE_VIEWER_NAMES[V])<>nil then
