@@ -11684,14 +11684,10 @@ function TPdfEnum.IntersectClipRect(const ClpRect: TPdfBox; const CurrRect: TPdf
 begin
   Result := CurrRect;
   if (ClpRect.Width<>0) or (ClpRect.Height<>0) then begin // ignore null clipping area
-    if ClpRect.Left > Result.Left then
-      Result.Left := ClpRect.Left;
-    if ClpRect.Top > Result.Top then
-      Result.Top := ClpRect.Top;
-    if (ClpRect.Left+ClpRect.Width) < (Result.Left+Result.Width) then
-      Result.Width := (ClpRect.Left+ClpRect.Width) - Result.Left;
-    if (ClpRect.Top + ClpRect.Height) < (Result.Top + Result.Height) then
-      Result.Height := (ClpRect.Top + ClpRect.Height) - Result.Top;
+    Result.Left := Max(ClpRect.Left,CurrRect.Left); // right and bottom edge stay when left or top moves inwards
+    Result.Top := Max(ClpRect.Top,CurrRect.Top);
+    Result.Width := Min(ClpRect.Left+ClpRect.Width,CurrRect.Left+CurrRect.Width)-Result.Left;
+    Result.Height := Min(ClpRect.Top+ClpRect.Height,CurrRect.Top+CurrRect.Height)-Result.Top;
     // fix rect
     if Result.Width<0 then
       Result.Width := 0;
