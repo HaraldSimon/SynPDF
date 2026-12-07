@@ -11518,6 +11518,8 @@ var Text: RawUTF8;
     Img: TPdfImage;
     ImgName: PDFString;
     ImgRect: TPdfRect;
+    LinkRect: TPdfRect;
+    Box: TPdfBox;
 begin
   try
     case Kind of
@@ -11525,11 +11527,11 @@ begin
       if Len>1 then begin
         SetString(Text,P+1,Len-1);
         Canvas.Doc.CreateOutline(UTF8ToString(Trim(Text)),PByte(P)^,
-          Canvas.I2Y(DC[nDC].Position.Y));
+          Canvas.W2Y(DC[nDC].Position.X,DC[nDC].Position.Y)); // through the world transform
       end;
       pgcBookmark: begin
         SetString(Text,P,Len);
-        Canvas.Doc.CreateBookMark(Canvas.I2Y(DC[nDC].Position.Y),Text);
+        Canvas.Doc.CreateBookMark(Canvas.W2Y(DC[nDC].Position.X,DC[nDC].Position.Y),Text); // through the world transform
       end;
       pgcLink,pgcLinkNoBorder:
       if Len>Sizeof(TRect) then begin
@@ -11537,7 +11539,15 @@ begin
         if Kind=pgcLink then
           W := 1 else
           W := 0;
-        Canvas.Doc.CreateLink(Canvas.RectI(PRect(P)^,true),Text,abSolid,W);
+        if Canvas.FWorldTransformed then begin // bounding rectangle under rotation, a link is always axis-parallel
+          Box := Canvas.WorldBoxI(PRect(P)^);
+          LinkRect.Left := Box.Left;
+          LinkRect.Top := Box.Top;
+          LinkRect.Right := Box.Left+Box.Width;
+          LinkRect.Bottom := Box.Top+Box.Height;
+        end else
+          LinkRect := Canvas.RectI(PRect(P)^,true);
+        Canvas.Doc.CreateLink(LinkRect,Text,abSolid,W);
       end;
       pgcJpegDirect:
       if Len>Sizeof(TRect) then begin
@@ -11548,8 +11558,12 @@ begin
           Img := TPdfImage.CreateJpegDirect(Canvas.Doc,UTF8ToString(Text));
           Canvas.Doc.RegisterXObject(Img,ImgName);
         end;
-        ImgRect := Canvas.RectI(PRect(P)^,true);
-        Canvas.DrawXObject(ImgRect.Left,ImgRect.Top,ImgRect.Right-ImgRect.Left,ImgRect.Bottom-ImgRect.Top,ImgName);
+        if Canvas.FWorldTransformed then // rotated via the world transform like the other images
+          with PRect(P)^ do
+            Canvas.DrawXObjectWorld(Left,Top,Right-Left,Bottom-Top,nil,ImgName) else begin
+          ImgRect := Canvas.RectI(PRect(P)^,true);
+          Canvas.DrawXObject(ImgRect.Left,ImgRect.Top,ImgRect.Right-ImgRect.Left,ImgRect.Bottom-ImgRect.Top,ImgName);
+        end;
       end;
     end;
   except
