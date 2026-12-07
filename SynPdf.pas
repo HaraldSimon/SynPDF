@@ -1204,6 +1204,7 @@ type
     fCurrentGenerationNumber: integer;
     {$endif USE_PDFSECURITY}
 
+    fPDFProducer : PDFString;
     fPDFMetaDataExtention : PDFString;
 
     function GetGeneratePDF15File: boolean;
@@ -1514,8 +1515,11 @@ type
     {$endif}
     /// set to TRUE to force PDF 1.5 format, which may produce smaller files
     property GeneratePDF15File: boolean read GetGeneratePDF15File write SetGeneratePDF15File;
-	// Property for specifying additional metadata
-	property PDFMetaDataExtention : PDFString read fPDFMetaDataExtention write fPDFMetaDataExtention;
+    /// the Producer of the Info dictionary and of the XMP metadata
+    // - default is 'Synopse PDF engine ' followed by the framework version
+    property PDFProducer : PDFString read fPDFProducer write fPDFProducer;
+    // Property for specifying additional metadata
+    property PDFMetaDataExtention : PDFString read fPDFMetaDataExtention write fPDFMetaDataExtention;
   end;
 
   /// a PDF page
@@ -5422,12 +5426,16 @@ begin
   Result:= StrToIntDef(Buffer, GetACP);
 end;
 
+const
+  PDF_PRODUCER = 'Synopse PDF engine '+SYNOPSE_FRAMEWORK_VERSION;
+
 constructor TPdfDocument.Create(AUseOutlines: Boolean; ACodePage: integer;
   {$ifdef USE_PDFALEVEL}APDFA: TPdfALevel{$else}APDFA1: boolean{$endif}
   {$ifdef USE_PDFSECURITY}; AEncryption: TPdfEncryption{$endif});
 var LFont: TLogFontW; // TLogFontW to add to FTrueTypeFonts array as UTF-8
     i: integer;
 begin
+  fPDFProducer:=PDF_PRODUCER;
   fPDFMetaDataExtention:='';
 
   {$ifdef USE_PDFALEVEL}
@@ -5522,15 +5530,12 @@ begin
      result := -1;
 end;
 
-const
-  PDF_PRODUCER = 'Synopse PDF engine '+SYNOPSE_FRAMEWORK_VERSION;
-
 procedure TPdfDocument.CreateInfo;
 var FInfoDictionary: TPdfDictionary;
 begin
   FInfoDictionary := TPdfDictionary.Create(FXref);
   FXref.AddObject(FInfoDictionary);
-  FInfoDictionary.AddItemText('Producer', PDF_PRODUCER);
+  FInfoDictionary.AddItemText('Producer', fPDFProducer);
   FTrailer.Attributes.AddItem('Info', FInfoDictionary);
   FInfo := TPdfInfo.Create;
   FInfo.SetData(FInfoDictionary);
@@ -6011,6 +6016,7 @@ begin
   if ForceModDate=0 then
     FInfo.ModDate := Now else
     FInfo.ModDate := ForceModDate;
+  FInfo.Data.AddItemTextUTF8('Producer', CurrentAnsiConvert.AnsiToUTF8(fPDFProducer)); // take the Producer from PDFProducer when saving
   FRoot.SaveOpenAction;
   // some PDF/A-1 requirements
   if PDFA<>pdfaNone then begin
@@ -6033,7 +6039,7 @@ begin
       '</rdf:Description>'+
       '<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">'+
       '<pdf:Keywords>').Add(StringToUTF8(Info.Keywords)).Add('</pdf:Keywords>'+
-      '<pdf:Producer>'+PDF_PRODUCER+'</pdf:Producer></rdf:Description>'+
+      '<pdf:Producer>').Add(CurrentAnsiConvert.AnsiToUTF8(fPDFProducer)).Add('</pdf:Producer></rdf:Description>'+ // Producer as UTF-8 like the other fields
       '<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'+
       '<pdfaid:part>'+PDFAPART[PDFA]+'</pdfaid:part><pdfaid:conformance>'+PDFACONFORMANCE[PDFA]+'</pdfaid:conformance>'+
       '</rdf:Description>'+fPDFMetaDataExtention +'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>');
