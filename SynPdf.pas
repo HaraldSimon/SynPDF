@@ -11424,7 +11424,7 @@ begin
           if B.PixelFormat<>pf8bit then
             NeedBitmap(pf8bit);
           SetLength(Pals,256);
-          if GetPaletteEntries(B.Palette,0,256,Pals[0])<>256 then
+          if GetPaletteEntries(B.Palette,0,256,Pals[0])=0 then // also shorter palettes, the rest stays black
             raise EPdfInvalidValue.Create('TPdfImage');
           SetLength(Pal,7*256+2);
           WritePal(pointer(Pal),pointer(Pals));
