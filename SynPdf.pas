@@ -9894,10 +9894,12 @@ begin
           end;
         end;
         PT_BEZIERTO: begin
-          E.Canvas.CurveToCI(PEMRPolyDraw(R)^.aptl[i+1].X,PEMRPolyDraw(R)^.aptl[i+1].Y,
-            PEMRPolyDraw(R)^.aptl[i+2].X,PEMRPolyDraw(R)^.aptl[i+2].Y,
-            PEMRPolyDraw(R)^.aptl[i+3].X,PEMRPolyDraw(R)^.aptl[i+3].Y);
-          inc(i,3);
+          if i+2>=integer(PEMRPolyDraw(R)^.cptl) then
+            break; // incomplete curve, do not read beyond the field
+          E.Canvas.CurveToCI(PEMRPolyDraw(R)^.aptl[i].X,PEMRPolyDraw(R)^.aptl[i].Y, // the curve uses the points i to i+2, not i+1 to i+3
+            PEMRPolyDraw(R)^.aptl[i+1].X,PEMRPolyDraw(R)^.aptl[i+1].Y,
+            PEMRPolyDraw(R)^.aptl[i+2].X,PEMRPolyDraw(R)^.aptl[i+2].Y);
+          inc(i,2); // i then stands on the end point of the curve
           if polytypes^[i] and PT_CLOSEFIGURE<>0 then begin
             E.Canvas.LineToI(Position.X, Position.Y);
             Position := PEMRPolyDraw(R)^.aptl[i];
@@ -9937,10 +9939,12 @@ begin
           end;
         end;
         PT_BEZIERTO: begin
-          E.Canvas.CurveToCI(PEMRPolyDraw16(R)^.apts[i+1].X,PEMRPolyDraw16(R)^.apts[i+1].Y,
-            PEMRPolyDraw16(R)^.apts[i+2].X,PEMRPolyDraw16(R)^.apts[i+2].Y,
-            PEMRPolyDraw16(R)^.apts[i+3].X,PEMRPolyDraw16(R)^.apts[i+3].Y);
-          inc(i,3);
+          if i+2>=integer(PEMRPolyDraw16(R)^.cpts) then
+            break; // incomplete curve, do not read beyond the field
+          E.Canvas.CurveToCI(PEMRPolyDraw16(R)^.apts[i].X,PEMRPolyDraw16(R)^.apts[i].Y, // the curve uses the points i to i+2, not i+1 to i+3
+            PEMRPolyDraw16(R)^.apts[i+1].X,PEMRPolyDraw16(R)^.apts[i+1].Y,
+            PEMRPolyDraw16(R)^.apts[i+2].X,PEMRPolyDraw16(R)^.apts[i+2].Y);
+          inc(i,2); // i then stands on the end point of the curve
           if polytypes^[i] and PT_CLOSEFIGURE<>0 then begin
             E.Canvas.LineToI(Position.X, Position.Y);
             with PEMRPolyDraw16(R)^.apts[i] do begin
