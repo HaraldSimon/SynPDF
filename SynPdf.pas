@@ -8820,6 +8820,8 @@ begin
       Descendant.AddItem('Subtype','CIDFontType2');
       Descendant.AddItem('BaseFont', // name may have been prefixed
         TPdfName(WinAnsiFont.Data.ValueByName('BaseFont')).Value);
+      TPdfName(Data.ValueByName('BaseFont')).Value := // Type0 carries the name of the descendant font including the subset prefix
+        TPdfName(WinAnsiFont.Data.ValueByName('BaseFont')).Value;
       if fDoc.PDFA<>pdfaNone then
         Descendant.AddItem('CIDToGIDMap','Identity');
       CIDSystemInfo := TPdfDictionary.Create(FDoc.FXref);
