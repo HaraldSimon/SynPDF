@@ -5965,6 +5965,14 @@ begin
     DicoEmbeddedFiles.AddItem('Names', aFiles);
   end;
 
+  i:=0; // a name may occur only once in the EmbeddedFiles tree, otherwise false
+  while i+1 < aFiles.ItemCount do
+  begin
+    if TPdfTextUTF8(aFiles.Items[i]).Value = NameUTF8 then
+      Exit;
+    inc(i,2);
+  end;
+
   DicoFileDesc := TPdfDictionary.Create(FXRef);
   DicoFileDesc.AddItem('Size', Stream.Size);
   DicoFileDesc.AddItemText('CreationDate', _DateTimeToPdfDate(CreationDate));
