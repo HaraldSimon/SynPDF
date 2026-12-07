@@ -10943,6 +10943,8 @@ end;
 procedure TPdfEnum.TextOut(var R: TEMRExtTextOut);
 var nspace,i: integer;
     cur: cardinal;
+    nChars: integer; // character count after the conversion of EMR_EXTTEXTOUTA
+    CodePage: cardinal;
     wW, measW, W,H,hscale: Single;
     DX: PIntegerArray; // not handled during drawing yet
     Posi: TPoint;
@@ -10997,8 +10999,24 @@ end;
 begin
   if R.emrtext.nChars>0 then
   with DC[nDC] do begin
-    SetLength(tmp,R.emrtext.nChars+1); // faster than WideString for our purpose
-    MoveFast(pointer(PtrUInt(@R)+R.emrtext.offString)^,tmp[0],R.emrtext.nChars*2);
+    nChars := R.emrtext.nChars;
+    SetLength(tmp,nChars+1); // faster than WideString for our purpose
+    if (R.emr.iType=EMR_EXTTEXTOUTA) and (R.emrtext.fOptions and ETO_GLYPH_INDEX=0) then begin // bytes in the code page of the font
+      case font.LogFont.lfCharSet of
+        DEFAULT_CHARSET: CodePage := CP_ACP;
+        SYMBOL_CHARSET:  CodePage := 28591; // bytes unchanged as character codes
+        OEM_CHARSET:     CodePage := CP_OEMCP; // CharSetToCodePage does not know these four
+        MAC_CHARSET:     CodePage := CP_MACCP;
+        CHINESEBIG5_CHARSET: CodePage := 950;
+        JOHAB_CHARSET:   CodePage := 1361;
+        else             CodePage := CharSetToCodePage(font.LogFont.lfCharSet);
+      end;
+      nChars := MultiByteToWideChar(CodePage,0,pointer(PtrUInt(@R)+R.emrtext.offString),
+        R.emrtext.nChars,pointer(tmp),nChars);
+      if nChars=0 then
+        exit;
+    end else
+      MoveFast(pointer(PtrUInt(@R)+R.emrtext.offString)^,tmp[0],nChars*2);
     ASignY := 1;
     ASignX := 1;
     if (Canvas.FWorldFactorY) < 0 then
@@ -11022,7 +11040,7 @@ begin
       if Assigned(APDFFont) and Canvas.fDoc.UseUniScribe and
          APDFFont.InheritsFrom(TPdfFontTrueType) then begin
         ADC := Canvas.FDoc.GetDCWithFont(TPdfFontTrueType(APDFFont));
-        if GetTextExtentPoint32W(ADC,Pointer(tmp),R.emrtext.nChars,AnExtent) then
+        if GetTextExtentPoint32W(ADC,Pointer(tmp),nChars,AnExtent) then
           AWidth := (AnExtent.cX * Canvas.FPage.FFontSize) / 1000;
       end;
       {$endif}
@@ -11046,11 +11064,13 @@ begin
       W := measW;
       if Positioning=tpExactTextCharacterPositining then
         Positioning := tpSetTextJustification; // exact position expects DX
-    end;
+    end else
+    if (nChars<>integer(R.emrtext.nChars)) and (Positioning=tpExactTextCharacterPositining) then
+      Positioning := tpSetTextJustification; // DX applies per byte, not per character
     nspace := 0;
     hscale := 100;
     if measW<>0 then begin
-      for i := 0 to R.emrtext.nChars-1 do
+      for i := 0 to nChars-1 do
         if tmp[i]=' ' then
           inc(nspace);
       if (Positioning=tpSetTextJustification) and
@@ -11197,13 +11217,13 @@ begin
       Canvas.MoveTextPoint(Canvas.I2X(PosX),Canvas.I2Y(PosY));
     end;
     if (R.emrtext.fOptions and ETO_GLYPH_INDEX)<>0 then
-      Canvas.ShowGlyph(pointer(tmp),R.emrtext.nChars) else
+      Canvas.ShowGlyph(pointer(tmp),nChars) else
       if Positioning=tpExactTextCharacterPositining then begin
         cur := 0;
         repeat
           tmpChar[0] := tmp[cur];
           Canvas.ShowText(@tmpChar,false);
-          if cur=R.emrtext.nChars-1 then
+          if integer(cur)=nChars-1 then
             break;
           PosX := PosX+DX^[cur];
           Canvas.EndText;
