@@ -588,6 +588,8 @@ type
       TTF: TPdfFontTrueType; NextLine: PBoolean);
     procedure AddGlyphFlush(Canvas: TPdfCanvas; TTF: TPdfFontTrueType; NextLine: PBoolean);
     procedure RestorePosition(aPosition: integer);
+    procedure SetPosition(const aPosition: Int64);
+    procedure IncPosition(aLen: integer);
   public
     /// create the buffered writer, for a specified destination stream
     constructor Create(Destination: TPdfDocument; DestStream: TStream);
@@ -4443,7 +4445,7 @@ begin
     {$endif}
     if BEnd-B<=L then begin
       Save;
-      inc(fDestStreamPosition,L);
+      IncPosition(L); // exception above 2 GB
       fDestStream.WriteBuffer(pointer(Text)^,L);
     end else begin
       MoveFast(pointer(Text)^,B^,L);
@@ -4457,7 +4459,7 @@ function TPdfWrite.Add(Text: PAnsiChar; Len: integer): TPdfWrite;
 begin
   if BEnd-B<=Len then begin
     Save;
-    inc(fDestStreamPosition,Len);
+    IncPosition(Len); // exception above 2 GB
     fDestStream.WriteBuffer(Text^,Len);
   end else begin
     MoveFast(Text^,B^,Len);
@@ -5182,7 +5184,7 @@ constructor TPdfWrite.Create(Destination: TPdfDocument; DestStream: TStream);
 begin
   fDoc := Destination;
   fDestStream := DestStream;
-  fDestStreamPosition := fDestStream.Seek(0,soCurrent);
+  SetPosition(fDestStream.Seek(0,soCurrent)); // exception above 2 GB
   fCodePage := fDoc.CodePage;
   B := @Tmp;
   Bend := B+high(Tmp);
@@ -5191,16 +5193,34 @@ end;
 
 function TPdfWrite.Position: Integer;
 begin
-  result := fDestStreamPosition+B-@Tmp;
+  if Int64(fDestStreamPosition)+(B-@Tmp)>maxInt then // exception above 2 GB
+    raise EPdfInvalidOperation.Create('TPdfWrite: PDF data exceeds 2 GB');
+  result := fDestStreamPosition+integer(B-@Tmp);
 end;
 
 procedure TPdfWrite.Save;
 var L: integer;
 begin
   L := B-@Tmp;
-  inc(fDestStreamPosition,L);
+  IncPosition(L); // exception above 2 GB
   fDestStream.WriteBuffer(Tmp,L);
   B := @Tmp;
+end;
+
+// SetPosition takes over the stream position and raises above 2 GB, because offsets and lengths are integer.
+
+procedure TPdfWrite.SetPosition(const aPosition: Int64);
+begin
+  if (aPosition<0) or (aPosition>maxInt) then
+    raise EPdfInvalidOperation.Create('TPdfWrite: PDF data exceeds 2 GB');
+  fDestStreamPosition := aPosition;
+end;
+
+// IncPosition advances the stream position and raises above 2 GB.
+
+procedure TPdfWrite.IncPosition(aLen: integer);
+begin
+  SetPosition(Int64(fDestStreamPosition)+aLen);
 end;
 
 // RestorePosition discards everything written after aPosition.
@@ -5962,7 +5982,7 @@ begin
 
   PDFStream:=TPdfStream.Create(Self);
   PDFStream.Writer.fDestStream.CopyFrom(Stream);
-  PDFStream.Writer.fDestStreamPosition:=PDFStream.Writer.fDestStream.Position;
+  PDFStream.Writer.SetPosition(PDFStream.Writer.fDestStream.Position); // exception above 2 GB
   PDFStream.FAttributes.AddItem('Type', 'EmbeddedFile');
   PDFStream.FAttributes.AddItem('Subtype', DataType);
   PDFStream.FAttributes.AddItem('Params', DicoFileDesc);
@@ -11696,7 +11716,7 @@ begin
     finally
       Jpeg.Free;
     end;
-    FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
+    FWriter.SetPosition(FWriter.fDestStream.Seek(0,soCurrent)); // exception above 2 GB
   end else begin
     if aImage.InheritsFrom(TBitmap) then
       B := TBitmap(aImage) else
@@ -11830,7 +11850,7 @@ begin
   FFilter := 'DCTDecode';
   FWriter.Save; // flush to allow direct access to fDestStream
   FWriter.Add(aJpegFile.Memory,Len);
-  FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
+  FWriter.SetPosition(FWriter.fDestStream.Seek(0,soCurrent)); // exception above 2 GB
   FAttributes.AddItem('Width',fPixelWidth);
   FAttributes.AddItem('Height',fPixelHeight);
   SetJpegColorSpace(aDoc,FAttributes,aJpegFile,BitDepth); // also CMYK
