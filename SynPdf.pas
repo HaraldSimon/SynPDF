@@ -10981,6 +10981,15 @@ var Bmi: PBitmapInfo;
     Rc: TRect;
     Box, ClipRc: TPdfBox;
     fIntFactorX, fIntFactorY, fIntOffsetX, fIntOffsetY: Single;
+    Hash: THash128Rec; // colors and alpha, so that equal images appear only once in the PDF
+
+  procedure DoHash(bits: pointer; size: cardinal);
+  begin
+    Hash.c0 := crc32c(Hash.c0,bits,size);
+    Hash.c1 := crc32c(Hash.c1,bits,size);
+    Hash.c2 := Hash.c2+Hash.c0;
+    Hash.c3 := Hash.c3+Hash.c1;
+  end;
 
   procedure SetConstAlpha;
   var Res, States, GS: TPdfDictionary;
@@ -11071,18 +11080,32 @@ begin
       SetConstAlpha;
     end;
     if PixelAlpha then begin
-      Img := TPdfImage.Create(Canvas.FDoc,B,true);
-      SMask := TPdfStream.Create(Canvas.FDoc);
-      SMask.Attributes.AddItem('Type','XObject');
-      SMask.Attributes.AddItem('Subtype','Image');
-      SMask.Attributes.AddItem('Width',R.cxSrc);
-      SMask.Attributes.AddItem('Height',R.cySrc);
-      SMask.Attributes.AddItem('ColorSpace','DeviceGray');
-      SMask.Attributes.AddItem('BitsPerComponent',8);
-      SMask.Writer.Add(Alpha);
-      Img.Attributes.AddItem('SMask',SMask);
-      Name := 'SynImg'+UInt32ToPDFString(cardinal(Canvas.FDoc.FXObjectList.ItemCount));
-      Canvas.FDoc.AddXObject(Name,Img);
+      Name := '';
+      FillCharFast(Hash,sizeof(Hash),0);
+      if not Canvas.FDoc.ForceNoBitmapReuse then begin // like CreateOrGetImage, alpha belongs to the checksum
+        Hash.c1 := 1400305337;
+        Hash.c2 := 2468776129;
+        Hash.c3 := 3121238909;
+        for y := 0 to R.cySrc-1 do
+          DoHash(B.ScanLine[y],cardinal(R.cxSrc*3));
+        DoHash(pointer(Alpha),cardinal(length(Alpha)));
+        Name := Canvas.FDoc.GetXObjectImageName(Hash,R.cxSrc,R.cySrc);
+      end;
+      if Name='' then begin
+        Img := TPdfImage.Create(Canvas.FDoc,B,true);
+        SMask := TPdfStream.Create(Canvas.FDoc);
+        SMask.Attributes.AddItem('Type','XObject');
+        SMask.Attributes.AddItem('Subtype','Image');
+        SMask.Attributes.AddItem('Width',R.cxSrc);
+        SMask.Attributes.AddItem('Height',R.cySrc);
+        SMask.Attributes.AddItem('ColorSpace','DeviceGray');
+        SMask.Attributes.AddItem('BitsPerComponent',8);
+        SMask.Writer.Add(Alpha);
+        Img.Attributes.AddItem('SMask',SMask);
+        Img.fHash := Hash;
+        Name := 'SynImg'+UInt32ToPDFString(cardinal(Canvas.FDoc.FXObjectList.ItemCount));
+        Canvas.FDoc.AddXObject(Name,Img);
+      end;
       Rc := Rect(R.xDest,R.yDest,R.xDest+R.cxDest,R.yDest+R.cyDest);
       NormalizeRect(Rc);
       Box := Canvas.BoxI(Rc,true);
