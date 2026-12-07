@@ -11263,7 +11263,7 @@ begin
   P^ := '>';
 end;
 begin
-  inherited Create(aDoc,DontAddToFXref);
+  inherited Create(aDoc,true); // add to the XRef only at the end, otherwise an exception would leave a freed object there
   fPixelWidth := aImage.Width;
   fPixelHeight := aImage.Height;
   FAttributes.AddItem('Type','XObject');
@@ -11332,6 +11332,10 @@ begin
   FAttributes.AddItem('Width',fPixelWidth);
   FAttributes.AddItem('Height',fPixelHeight);
   FAttributes.AddItem('BitsPerComponent',8);
+  if not DontAddToFXref then begin // like TPdfStream.Create, after everything succeeded
+    aDoc.FXref.AddObject(self);
+    FAttributes.FObjectMgr := aDoc.FXref;
+  end;
 end;
 
 constructor TPdfImage.CreateJpegDirect(aDoc: TPdfDocument;
