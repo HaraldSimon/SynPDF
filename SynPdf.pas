@@ -9766,6 +9766,7 @@ type
     procedure DrawBitmap(xs,ys,ws,hs, xd,yd,wd,hd,usage: integer;
       Bmi: PBitmapInfo; bits: pointer; clipRect: PRect; xSrcTransform: PXForm; dwRop: DWord;
       transparent: TPdfColorRGB = $FFFFFFFF);
+    procedure AlphaBlend(const [ref] R: TEMRAlphaBlend); // by reference, the offsets count from the record in the metafile
     procedure FillRectangle(const Rect: TRect; ResetNewPath: boolean);
     // the current value set to SetRGBFillColor (rg)
     property FillColor: integer read fFillColor write SetFillColor;
@@ -10546,12 +10547,10 @@ begin
         E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxSrc,cySrc,integer(iUsageSrc),
           PBitmapInfo(PAnsiChar(R)+offBmiSrc),PAnsiChar(R)+offBitsSrc,
           @PEMRSetDIBitsToDevice(R)^.rclBounds, nil, SRCCOPY);
-  EMR_ALPHABLEND: // opaque without per-pixel alpha, the constant opacity is ignored
+  EMR_ALPHABLEND: // per-pixel alpha as SMask, constant opacity as ExtGState
     with PEMRAlphaBlend(R)^ do
-      if (offBmiSrc<>0) and (offBitsSrc<>0) and ((dwRop shr 24) and AC_SRC_ALPHA=0) then
-        E.DrawBitmap(xSrc,ySrc,cxSrc,cySrc,xDest,yDest,cxDest,cyDest,integer(iUsageSrc),
-          PBitmapInfo(PAnsiChar(R)+offBmiSrc),PAnsiChar(R)+offBitsSrc,
-          @PEMRAlphaBlend(R)^.rclBounds, @PEMRAlphaBlend(R)^.xformSrc, SRCCOPY);
+      if (offBmiSrc<>0) and (offBitsSrc<>0) then
+        E.AlphaBlend(PEMRAlphaBlend(R)^);
   EMR_GDICOMMENT:
     with PEMRGDICOMMENT(R)^ do
       if cbData>1 then
@@ -10854,6 +10853,142 @@ begin
       // Doc.CreateOrGetImage() will reuse any matching TPdfImage
       // don't send bmi and bits parameters here, because of StretchDIBits above
     end;
+  finally
+    B.Free;
+  end;
+end;
+
+// AlphaBlend draws per-pixel alpha as SMask and constant opacity via an ExtGState; PDF/A-1 forbids transparency.
+
+procedure TPdfEnum.AlphaBlend(const [ref] R: TEMRAlphaBlend);
+var Bmi: PBitmapInfo;
+    Bits: PByteArray;
+    ConstAlpha, x, y, sx, sy, srcX, srcY, srcW, srcH, Row, Height, a: integer;
+    PixelAlpha: boolean;
+    B: TBitmap;
+    Alpha: PDFString;
+    D, P: PByteArray;
+    Img: TPdfImage;
+    SMask: TPdfStream;
+    Name: PDFString;
+    Rc: TRect;
+    Box, ClipRc: TPdfBox;
+    fIntFactorX, fIntFactorY, fIntOffsetX, fIntOffsetY: Single;
+
+  procedure SetConstAlpha;
+  var Res, States, GS: TPdfDictionary;
+      GSName: PDFString;
+  begin
+    GSName := 'SynCA'+UInt32ToPDFString(cardinal(ConstAlpha));
+    Res := Canvas.FPage.PdfDictionaryByName('Resources');
+    States := Res.PdfDictionaryByName('ExtGState');
+    if States=nil then begin
+      States := TPdfDictionary.Create(Canvas.FDoc.FXref);
+      Res.AddItem('ExtGState',States);
+    end;
+    if States.ValueByName(GSName)=nil then begin
+      GS := TPdfDictionary.Create(Canvas.FDoc.FXref);
+      GS.AddItem('Type','ExtGState');
+      GS.AddItem('ca',TPdfReal.Create(ConstAlpha/255));
+      GS.AddItem('CA',TPdfReal.Create(ConstAlpha/255));
+      Canvas.FDoc.FXref.AddObject(GS);
+      States.AddItem(GSName,GS);
+    end;
+    Canvas.FContents.Writer.Add('/').Add(GSName).Add(' gs'#10);
+  end;
+
+begin
+  Bmi := PBitmapInfo(PAnsiChar(@R)+R.offBmiSrc);
+  Bits := pointer(PAnsiChar(@R)+R.offBitsSrc);
+  ConstAlpha := integer((R.dwRop shr 16) and $FF);
+  if (ConstAlpha=0) or (R.cxSrc<=0) or (R.cySrc<=0) then
+    exit; // invisible
+  B := nil;
+  PixelAlpha := false;
+  try
+    if ((R.dwRop shr 24) and AC_SRC_ALPHA<>0) and (Bmi^.bmiHeader.biBitCount=32) and
+       ((Bmi^.bmiHeader.biCompression=BI_RGB) or ((Bmi^.bmiHeader.biCompression=BI_BITFIELDS) and
+        (PCardinalArray(PAnsiChar(Bmi)+SizeOf(TBitmapInfoHeader))[0]=$FF0000) and // masks for red, green, blue like BGRA
+        (PCardinalArray(PAnsiChar(Bmi)+SizeOf(TBitmapInfoHeader))[1]=$FF00) and
+        (PCardinalArray(PAnsiChar(Bmi)+SizeOf(TBitmapInfoHeader))[2]=$FF))) then begin
+      InitTransformation(@R.xformSrc, fIntFactorX, fIntFactorY, fIntOffsetX, fIntOffsetY);
+      srcX := integer(Trunc(R.xSrc+fIntOffsetX));
+      srcY := integer(Trunc(R.ySrc+fIntOffsetY));
+      srcW := integer(Trunc(R.cxSrc*fIntFactorX));
+      srcH := integer(Trunc(R.cySrc*fIntFactorY));
+      Height := Abs(Bmi^.bmiHeader.biHeight);
+      SetLength(Alpha,R.cxSrc*R.cySrc);
+      B := TBitmap.Create;
+      B.PixelFormat := pf24bit;
+      B.Width := R.cxSrc;
+      B.Height := R.cySrc;
+      for y := 0 to R.cySrc-1 do begin
+        D := B.ScanLine[y];
+        sy := srcY+(y*srcH) div R.cySrc;
+        for x := 0 to R.cxSrc-1 do begin
+          sx := srcX+(x*srcW) div R.cxSrc;
+          a := 0;
+          if (sx>=0) and (sx<Bmi^.bmiHeader.biWidth) and (sy>=0) and (sy<Height) then begin
+            if Bmi^.bmiHeader.biHeight>0 then
+              Row := Height-1-sy else
+              Row := sy;
+            P := @Bits[(Row*Bmi^.bmiHeader.biWidth+sx)*4];
+            a := P[3];
+            if a>0 then begin // colors are premultiplied with alpha
+              D[x*3] := Byte(Min(255,P[0]*255 div a));
+              D[x*3+1] := Byte(Min(255,P[1]*255 div a));
+              D[x*3+2] := Byte(Min(255,P[2]*255 div a));
+            end;
+          end;
+          if a=0 then begin
+            D[x*3] := 0;
+            D[x*3+1] := 0;
+            D[x*3+2] := 0;
+          end;
+          Alpha[y*R.cxSrc+x+1] := AnsiChar(a);
+          if a<>255 then
+            PixelAlpha := true;
+        end;
+      end;
+    end;
+    if PixelAlpha or (ConstAlpha<255) then begin
+      if Canvas.FDoc.PDFA in [pdfa1A,pdfa1B] then
+        raise EPdfInvalidOperation.Create('AlphaBlend: transparency is not allowed in PDF/A-1');
+      if Canvas.FDoc.fFileFormat<pdf14 then
+        if Canvas.FDoc.fSaveToStreamWriter=nil then
+          Canvas.FDoc.fFileFormat := pdf14 else
+          raise EPdfInvalidOperation.Create('AlphaBlend: transparency needs PDF 1.4');
+    end;
+    if ConstAlpha<255 then begin
+      Canvas.GSave;
+      SetConstAlpha;
+    end;
+    if PixelAlpha then begin
+      Img := TPdfImage.Create(Canvas.FDoc,B,true);
+      SMask := TPdfStream.Create(Canvas.FDoc);
+      SMask.Attributes.AddItem('Type','XObject');
+      SMask.Attributes.AddItem('Subtype','Image');
+      SMask.Attributes.AddItem('Width',R.cxSrc);
+      SMask.Attributes.AddItem('Height',R.cySrc);
+      SMask.Attributes.AddItem('ColorSpace','DeviceGray');
+      SMask.Attributes.AddItem('BitsPerComponent',8);
+      SMask.Writer.Add(Alpha);
+      Img.Attributes.AddItem('SMask',SMask);
+      Name := 'SynImg'+UInt32ToPDFString(cardinal(Canvas.FDoc.FXObjectList.ItemCount));
+      Canvas.FDoc.AddXObject(Name,Img);
+      Rc := Rect(R.xDest,R.yDest,R.xDest+R.cxDest,R.yDest+R.cyDest);
+      NormalizeRect(Rc);
+      Box := Canvas.BoxI(Rc,true);
+      ClipRc := GetClipRect;
+      if (ClipRc.Width>0) and (ClipRc.Height>0) then
+        Canvas.DrawXObjectEx(Box.Left,Box.Top,Box.Width,Box.Height,
+          ClipRc.Left,ClipRc.Top,ClipRc.Width,ClipRc.Height,Name) else
+        Canvas.DrawXObject(Box.Left,Box.Top,Box.Width,Box.Height,Name);
+    end else
+      DrawBitmap(R.xSrc,R.ySrc,R.cxSrc,R.cySrc,R.xDest,R.yDest,R.cxDest,R.cyDest,
+        integer(R.iUsageSrc),Bmi,Bits,@R.rclBounds,@R.xformSrc,SRCCOPY);
+    if ConstAlpha<255 then
+      Canvas.GRestore;
   finally
     B.Free;
   end;
