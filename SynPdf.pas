@@ -9303,6 +9303,15 @@ begin
   Result := PdfDictionaryByName('Resources').PdfDictionaryByName(AName);
 end;
 
+// AnsiWidthFont returns the font with the WinAnsi widths; after Unicode text the page font is its Unicode part without these widths.
+
+function AnsiWidthFont(Font: TPdfFont): TPdfFont;
+begin
+  if (Font<>nil) and (Font.FTrueTypeFontsIndex<>0) then
+    result := TPdfFontTrueType(Font).WinAnsiFont else
+    result := Font;
+end;
+
 function TPdfPage.MeasureText(const Text: PDFString; Width: Single): integer;
 var ch: AnsiChar;
     tmpWidth: Single;
@@ -9314,7 +9323,7 @@ begin
   i := 1;
   while i<=Length(Text) do begin
     ch := Text[i];
-    tmpWidth := FFont.GetAnsiCharWidth(Text, i) * FFontSize / 1000;
+    tmpWidth := AnsiWidthFont(FFont).GetAnsiCharWidth(Text, i) * FFontSize / 1000;
     if (FHorizontalScaling<>0) and (FHorizontalScaling<>100) then
       tmpWidth := tmpWidth * FHorizontalScaling / 100;
     if tmpWidth > 0 then
@@ -9398,7 +9407,7 @@ begin
   i := 1;
   while i<=Length(Text) do begin
     ch := Text[i];
-    tmpWidth := FFont.GetAnsiCharWidth(Text, i) * FFontSize / 1000;
+    tmpWidth := AnsiWidthFont(FFont).GetAnsiCharWidth(Text, i) * FFontSize / 1000;
     if (FHorizontalScaling<>0) and (FHorizontalScaling<>100) then
       tmpWidth := tmpWidth * FHorizontalScaling / 100;
     if tmpWidth > 0 then
