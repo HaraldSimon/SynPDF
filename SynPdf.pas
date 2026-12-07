@@ -7608,6 +7608,8 @@ end;
 
 procedure TPdfCanvas.SetCMYKFillColor(C, M, Y, K: integer);
 begin
+  if FDoc.fPDFA<>pdfaNone then // DeviceCMYK requires a CMYK output intent, PDF/A writes sRGB
+    raise EPdfInvalidOperation.Create('PDF/A: CMYK color not allowed with sRGB output intent');
   if FContents<>nil then
     FContents.Writer.AddWithSpace(C/100).AddWithSpace(M/100).
       AddWithSpace(Y/100).AddWithSpace(K/100).Add('k'#10);
@@ -7615,6 +7617,8 @@ end;
 
 procedure TPdfCanvas.SetCMYKStrokeColor(C, M, Y, K: integer);
 begin
+  if FDoc.fPDFA<>pdfaNone then // DeviceCMYK requires a CMYK output intent, PDF/A writes sRGB
+    raise EPdfInvalidOperation.Create('PDF/A: CMYK color not allowed with sRGB output intent');
   if FContents<>nil then
     FContents.Writer.AddWithSpace(C/100).AddWithSpace(M/100).
       AddWithSpace(Y/100).AddWithSpace(K/100).Add('K'#10);
@@ -11253,6 +11257,54 @@ end;
 
 { TPdfImage }
 
+function GetJpegSize(jpeg: TMemoryStream; out width, height, BitDepth: integer): boolean; forward; // for TPdfImage.Create
+
+// JpegHasAdobeMarker searches before the first scan for the APP14 segment Adobe, with which four components are stored inverted.
+
+function JpegHasAdobeMarker(jpeg: TMemoryStream): boolean;
+var P: PByteArray;
+    i, len: integer;
+    n: Int64;
+begin
+  result := false;
+  P := jpeg.Memory;
+  n := jpeg.Size;
+  i := 2;
+  while i+4<=n do begin
+    if P[i]<>$FF then
+      exit;
+    if P[i+1]=$FF then begin // fill byte
+      inc(i);
+      continue;
+    end;
+    if P[i+1]=$DA then
+      exit; // the scan starts
+    len := P[i+2] shl 8+P[i+3];
+    if (P[i+1]=$EE) and (len>=7) and (i+9<=n) and CompareMem(@P[i+4],PAnsiChar('Adobe'),5) then begin
+      result := true;
+      exit;
+    end;
+    inc(i,2+len);
+  end;
+end;
+
+// SetJpegColorSpace sets the color space by the number of components; CMYK requires a CMYK output intent and is forbidden for PDF/A with sRGB.
+
+procedure SetJpegColorSpace(aDoc: TPdfDocument; Attributes: TPdfDictionary; jpeg: TMemoryStream; BitDepth: integer);
+begin
+  case BitDepth of
+    8:  Attributes.AddItem('ColorSpace','DeviceGray');
+    24: Attributes.AddItem('ColorSpace','DeviceRGB');
+    32: begin
+      if aDoc.fPDFA<>pdfaNone then
+        raise EPdfInvalidOperation.Create('PDF/A: CMYK JPEG not allowed with sRGB output intent');
+      Attributes.AddItem('ColorSpace','DeviceCMYK');
+      if JpegHasAdobeMarker(jpeg) then
+        Attributes.AddItem('Decode',TPdfArray.Create(nil,[1,0,1,0,1,0,1,0]));
+    end;
+  end;
+end;
+
 constructor TPdfImage.Create(aDoc: TPdfDocument; aImage: TGraphic; DontAddToFXref: boolean);
 var B: TBitmap;
     PInc, y: integer;
@@ -11260,6 +11312,8 @@ var B: TBitmap;
     Pals: array of TPaletteEntry;
     CA: TPdfArray;
     TransparentColor: TPdfColorRGB;
+    Jpeg: TMemoryStream;
+    JpegWidth, JpegHeight, BitDepth: integer;
 procedure NeedBitmap(PF: TPixelFormat);
 begin
   B := TBitmap.Create; // create a temp bitmap (pixelformat may change)
@@ -11293,18 +11347,26 @@ begin
   FAttributes.AddItem('Type','XObject');
   FAttributes.AddItem('Subtype','Image');
   if aImage.InheritsFrom(TJpegImage) then begin
-    FAttributes.AddItem('ColorSpace','DeviceRGB');
-    FFilter := 'DCTDecode';
-    FWriter.Save; // flush to allow direct access to fDestStream
-    with TJpegImage(aImage) do begin
-      if aDoc.ForceJPEGCompression<>0 then
-        CompressionQuality := aDoc.ForceJPEGCompression;
-      {$ifdef USE_SYNGDIPLUS}
-      if aDoc.ForceJPEGCompression=0 then // recompression only if necessary
-        SaveInternalToStream(FWriter.fDestStream) else
-      {$endif}
-        SaveToStream(FWriter.fDestStream); // with CompressionQuality recompress
-      end;
+    Jpeg := THeapMemoryStream.Create; // buffer first, the number of components is in the SOF segment
+    try
+      with TJpegImage(aImage) do begin
+        if aDoc.ForceJPEGCompression<>0 then
+          CompressionQuality := aDoc.ForceJPEGCompression;
+        {$ifdef USE_SYNGDIPLUS}
+        if aDoc.ForceJPEGCompression=0 then // recompression only if necessary
+          SaveInternalToStream(Jpeg) else
+        {$endif}
+          SaveToStream(Jpeg); // with CompressionQuality recompress
+        end;
+      if not GetJpegSize(Jpeg,JpegWidth,JpegHeight,BitDepth) then
+        BitDepth := 24; // DeviceRGB as before
+      SetJpegColorSpace(aDoc,FAttributes,Jpeg,BitDepth);
+      FFilter := 'DCTDecode';
+      FWriter.Save; // flush to allow direct access to fDestStream
+      FWriter.fDestStream.CopyFrom(Jpeg,0);
+    finally
+      Jpeg.Free;
+    end;
     FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
   end else begin
     if aImage.InheritsFrom(TBitmap) then
@@ -11422,23 +11484,24 @@ constructor TPdfImage.CreateJpegDirect(aDoc: TPdfDocument;
   aJpegFile: TMemoryStream; DontAddToFXref: boolean);
 var Len, BitDepth: integer;
 begin
-  inherited Create(aDoc,DontAddToFXref);
+  inherited Create(aDoc,true); // add to the XRef only at the end, SetJpegColorSpace may reject
   Len := aJpegFile.Size;
-  if not GetJpegSize(aJpegFile,fPixelWidth,fPixelHeight,BitDepth) then
-    exit; // JPEG format expected
-  FAttributes.AddItem('Type','XObject');
-  FAttributes.AddItem('Subtype','Image');
-  FFilter := 'DCTDecode';
-  FWriter.Save; // flush to allow direct access to fDestStream
-  FWriter.Add(aJpegFile.Memory,Len);
-  FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
-  FAttributes.AddItem('Width',fPixelWidth);
-  FAttributes.AddItem('Height',fPixelHeight);
-  case BitDepth of
-    8:  FAttributes.AddItem('ColorSpace','DeviceGray');
-    24: FAttributes.AddItem('ColorSpace','DeviceRGB');
+  if GetJpegSize(aJpegFile,fPixelWidth,fPixelHeight,BitDepth) then begin // without exit, the XRef entry follows below
+    FAttributes.AddItem('Type','XObject');
+    FAttributes.AddItem('Subtype','Image');
+    FFilter := 'DCTDecode';
+    FWriter.Save; // flush to allow direct access to fDestStream
+    FWriter.Add(aJpegFile.Memory,Len);
+    FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
+    FAttributes.AddItem('Width',fPixelWidth);
+    FAttributes.AddItem('Height',fPixelHeight);
+    SetJpegColorSpace(aDoc,FAttributes,aJpegFile,BitDepth); // also CMYK
+    FAttributes.AddItem('BitsPerComponent',8);
   end;
-  FAttributes.AddItem('BitsPerComponent',8);
+  if not DontAddToFXref then begin // like TPdfStream.Create, after everything succeeded
+    aDoc.FXref.AddObject(self);
+    FAttributes.FObjectMgr := aDoc.FXref;
+  end;
 end;
 
 {$endif USE_BITMAP}
