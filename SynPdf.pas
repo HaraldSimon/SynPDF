@@ -8314,7 +8314,8 @@ begin
     GetOutlineTextMetrics(fDoc.FDC,SizeOf(fOTM),@fOTM);
     GetMem(fWinAnsiWidth,sizeof(fWinAnsiWidth^));
     SetLength(W,224);
-    GetCharABCWidthsA(fDoc.FDC,32,255,W[0]);
+    for c := #32 to #255 do // WinAnsi widths via Unicode, GetCharABCWidthsA reads in the code page of the font
+      GetCharABCWidthsW(fDoc.FDC,WinAnsiConvert.AnsiToWide[ord(c)],WinAnsiConvert.AnsiToWide[ord(c)],W[ord(c)-32]);
     with W[0] do
       fDefaultWidth := integer(abcA+integer(abcB)+abcC);
     if fM.tmPitchAndFamily and TMPF_FIXED_PITCH=0 then begin
