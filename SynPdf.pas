@@ -3192,101 +3192,6 @@ begin // high(TPdfGDIComment)<$47 so it will never begin with GDICOMMENT_IDENTIF
   Windows.GdiComment(MetaHandle,L+(1+sizeof(TRect)),D);
 end;
 
-{$ifndef DELPHI5OROLDER}
-// used by TPdfFontTrueType.PrepareForSaving()
-function GetTTCIndex(const FontName: RawUTF8; var ttcIndex: Word;
-  const FontCount: LongWord): Boolean;
-// Looks up ttcIndex from list of font names in known ttc font collections.
-// For some locales, the lookup may fail
-// Result must not be greater than FontCount-1
-const
-  // lower-cased Font names for Simpl/Trad Chinese, Japanese, Korean locales
-  BATANG_KO = #48148#53461;
-  BATANGCHE_KO = BATANG_KO + #52404;
-  GUNGSUH_KO = #44417#49436;
-  GUNGSUHCHE_KO = GUNGSUH_KO + #52404;
-  GULIM_KO = #44404#47548;
-  GULIMCHE_KO = GULIM_KO + #52404;
-  DOTUM_KO = #46027#50880;
-  DOTUMCHE_KO = DOTUM_KO + #52404;
-  MINGLIU_CH = #32048#26126#39636;
-  PMINGLIU_CH = #26032 + MINGLIU_CH;
-  MINGLIU_HK_CH = MINGLIU_CH + '_hkscs';
-  MINGLIU_XB_CH = MINGLIU_CH + '-extb';
-  PMINGLIU_XB_CH = PMINGLIU_CH + '-extb';
-  MINGLIU_XBHK_CH = MINGLIU_CH + '-extb_hkscs';
-  MSGOTHIC_JA = #65357#65363#32#12468#12471#12483#12463;
-  MSPGOTHIC_JA = #65357#65363#32#65328#12468#12471#12483#12463;
-  MSMINCHO_JA = #65357#65363#32#26126#26397;
-  MSPMINCHO_JA = #65357#65363#32#65328#26126#26397;
-  SIMSUN_CHS = #23435#20307;
-  NSIMSUN_CHS = #26032#23435#20307;
-var
-  lcfn: SynUnicode;
-begin
-  result := True;
-  UTF8ToSynUnicode(fontName,lcfn);
-  lcfn := {$ifdef UNICODE}SysUtils.LowerCase{$else}WideLowerCase{$endif}(lcfn);
-  // batang.ttc (Korean)
-  if (lcfn='batang') or (lcfn=BATANG_KO) then
-    ttcIndex := 0 else
-  if (lcfn='batangche') or (lcfn=BATANGCHE_KO) then
-    ttcIndex := 1 else
-  if (lcfn='gungsuh') or (lcfn=GUNGSUH_KO) then
-    ttcIndex := 2 else
-  if (lcfn='gungsuhche') or (lcfn=GUNGSUHCHE_KO) then
-    ttcIndex := 3 else
-  // cambria.ttc
-  if lcfn='cambria' then
-    ttcIndex := 0 else
-  if lcfn='cambria math' then
-    ttcIndex := 1 else
-  // gulim.ttc (Korean)
-  if (lcfn='gulim') or (lcfn=GULIM_KO) then
-    ttcIndex := 0 else
-  if (lcfn='gulimche') or (lcfn=GULIMCHE_KO) then
-    ttcIndex := 1 else
-  if (lcfn='dotum') or (lcfn=DOTUM_KO) then
-    ttcIndex := 2 else
-  if (lcfn='dotumche') or (lcfn=DOTUMCHE_KO) then
-    ttcIndex := 3 else
-  // mingliu.ttc (Traditional Chinese)
-  if (lcfn='mingliu') or (lcfn=MINGLIU_CH) then
-    ttcIndex := 0 else
-  if (lcfn='pmingliu') or (lcfn=PMINGLIU_CH) then
-    ttcIndex := 1 else
-  if (lcfn='mingliu_hkscs') or (lcfn=MINGLIU_HK_CH) then
-    ttcIndex := 2 else
-  // mingliub.ttc (Traditional Chinese)
-  if (lcfn='mingliu-extb') or (lcfn=MINGLIU_XB_CH) then
-    ttcIndex := 0 else
-  if (lcfn='pmingliu-extb') or (lcfn=PMINGLIU_XB_CH) then
-    ttcIndex := 1 else
-  if (lcfn='mingliu_hkscs-extb') or (lcfn=MINGLIU_XBHK_CH) then
-    ttcIndex := 2 else
-  // msgothic.ttc (Japanese)
-  if (lcfn='ms gothic') or (lcfn=MSGOTHIC_JA) then
-    ttcIndex := 0 
-  else if (lcfn='ms pgothic') or (lcfn=MSPGOTHIC_JA) then
-      ttcIndex := 1 else
-  if lcfn='ms ui gothic' then
-    ttcIndex := 2 else
-  // msmincho.ttc (Japanese)
-  if (lcfn='ms mincho') or (lcfn=MSMINCHO_JA) then
-    ttcIndex := 0 else
-  if (lcfn='ms pmincho') or (lcfn=MSPMINCHO_JA) then
-    ttcIndex := 1 else
-  // simsun.ttc (Simplified Chinese)
-  if (lcfn='simsun') or (lcfn=SIMSUN_CHS) then
-    ttcIndex := 0 else
-  if (lcfn='nsimsun') or (lcfn=NSIMSUN_CHS) then
-    ttcIndex := 1 else
-    result := False;
-  if result and (ttcIndex>(FontCount-1)) then
-    result := False;
-end;
-{$endif DELPHI5OROLDER}
-
 
 {$ifdef USE_ARC}
 type
@@ -8593,6 +8498,75 @@ var
     pusSubsetKeepList: PWordArray; usSubsetKeepListCount: word;
     lpfnAllocate, lpfnReAllocate, lpfnFree, reserved: pointer): cardinal; cdecl;
 
+// TtcFontIndex finds the selected font in the collection by its table directory, which GetFontData returns from table 0 for the selected font.
+
+function TtcFontIndex(DC: HDC; FontCount: cardinal; out Index: word): boolean;
+var Dir, Other: RawByteString;
+    Offsets: array of cardinal;
+    DirSize, i: cardinal;
+    NumTables: word;
+begin
+  result := false;
+  if (FontCount=0) or (FontCount>$FFFF) then
+    exit;
+  if GetFontData(DC,0,4,@NumTables,2)<>2 then
+    exit;
+  DirSize := 12+16*cardinal(swap(NumTables));
+  SetLength(Dir,DirSize);
+  if GetFontData(DC,0,0,pointer(Dir),DirSize)<>DirSize then
+    exit;
+  SetLength(Offsets,FontCount);
+  if GetFontData(DC,TTCF_TABLE,12,pointer(Offsets),FontCount*4)<>FontCount*4 then
+    exit;
+  SetLength(Other,DirSize);
+  for i := 0 to FontCount-1 do
+    if (GetFontData(DC,TTCF_TABLE,bswap32(Offsets[i]),pointer(Other),DirSize)=DirSize) and
+       CompareMem(pointer(Dir),pointer(Other),integer(DirSize)) then begin
+      Index := word(i);
+      result := true;
+      exit;
+    end;
+end;
+
+// TtcFontFile builds a single TrueType file from the tables of the selected font of a collection.
+
+function TtcFontFile(DC: HDC): PDFString;
+var Dir: PDFString;
+    Entry: PTtfTableEntry;
+    NumTables: word;
+    i, DirSize, Offset, Len: cardinal;
+begin
+  result := '';
+  if GetFontData(DC,0,4,@NumTables,2)<>2 then
+    exit;
+  NumTables := swap(NumTables);
+  DirSize := SizeOf(TTtfTableDirectory)+NumTables*SizeOf(TTtfTableEntry);
+  SetLength(Dir,DirSize);
+  if GetFontData(DC,0,0,pointer(Dir),DirSize)<>DirSize then
+    exit;
+  Offset := DirSize;
+  Entry := @PByteArray(Dir)[SizeOf(TTtfTableDirectory)];
+  for i := 1 to NumTables do begin
+    inc(Offset,(bswap32(Entry^.length)+3) and not 3);
+    inc(Entry);
+  end;
+  SetLength(result,Offset);
+  FillcharFast(pointer(result)^,integer(Offset),0);
+  MoveFast(pointer(Dir)^,pointer(result)^,integer(DirSize));
+  Offset := DirSize;
+  Entry := @PByteArray(result)[SizeOf(TTtfTableDirectory)];
+  for i := 1 to NumTables do begin
+    Len := bswap32(Entry^.length);
+    if (Len>0) and (GetFontData(DC,Entry^.tag,0,@PByteArray(result)[Offset],Len)<>Len) then begin
+      result := '';
+      exit;
+    end;
+    Entry^.offset := bswap32(Offset);
+    inc(Offset,(Len+3) and not 3);
+    inc(Entry);
+  end;
+end;
+
 procedure TPdfFontTrueType.PrepareForSaving;
 var c: AnsiChar;
     i, n, L, ndx, count: integer;
@@ -8769,9 +8743,7 @@ begin
             ttcNumFonts := bswap32(ttcNumFonts) else 
             ttcNumFonts := 1;
           // we need to find out the index of the font within the ttc collection
-          // (this is not easy, so GetTTCIndex uses lookup on known ttc fonts)
-          if (ttcNumFonts < 2) or not
-             GetTTCIndex(fDoc.FTrueTypeFonts[fTrueTypeFontsIndex-1],ttcIndex,ttcNumFonts) then
+          if (ttcNumFonts < 2) or not TtcFontIndex(fDoc.FDC,ttcNumFonts,ttcIndex) then // index from the table directory instead of a fixed list of names
             ttcIndex := 0;
           usFlags := TTFCFP_FLAGS_SUBSET or TTFCFP_FLAGS_TTC;
           tableTag := TTCF_TABLE;
@@ -8784,8 +8756,13 @@ begin
           tableTag := 0;
         end;
         if ttfSize<>GDI_ERROR then begin
-          SetLength(ttf,ttfSize);
-          if GetFontData(fDoc.FDC,tableTag,0,pointer(ttf),ttfSize)<>GDI_ERROR then begin
+          if fDoc.fEmbeddedWholeTTF and (tableTag=TTCF_TABLE) then // FontFile2 allows no collection, embed the selected font on its own
+            ttf := TtcFontFile(fDoc.FDC) else begin
+            SetLength(ttf,ttfSize);
+            if GetFontData(fDoc.FDC,tableTag,0,pointer(ttf),ttfSize)=GDI_ERROR then
+              ttf := '';
+          end;
+          if ttf<>'' then begin
             fFontFile2 := TPdfStream.Create(fDoc);
             if not fDoc.fEmbeddedWholeTTF then begin
               if FontSub=INVALID_HANDLE_VALUE then begin
