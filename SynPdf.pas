@@ -10561,6 +10561,8 @@ begin
       with pGradientRect[i-1] do begin
         pt1 := @pGradientTriVertex[UpperLeft];
         pt2 := @pGradientTriVertex[LowerRight];
+        FillColor := integer(RGBA((cardinal(pt1.Red)+pt2.Red) shr 1,(cardinal(pt1.Green)+pt2.Green) shr 1, // middle of the corner colors instead of the last set fill color
+          (cardinal(pt1.Blue)+pt2.Blue) shr 1,0));
         Canvas.MoveToI(pt1.X, pt1.Y);
         Canvas.LineToI(pt1.X, pt2.Y);
         Canvas.LineToI(pt2.X, pt2.Y);
