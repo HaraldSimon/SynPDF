@@ -10712,7 +10712,7 @@ begin
       with Obj[iObject-1] do
       case Kind of // ignore any invalid reference
         OBJ_PEN: begin
-          pen.null := (PenWidth<0) or (PenStyle=PS_NULL); // !! 0 means as thick as possible
+          pen.null := (PenWidth<0) or (PenStyle and PS_STYLE_MASK=PS_NULL); // !! 0 means as thick as possible; style without end cap and join bits
           pen.color := PenColor;
           pen.width := PenWidth;
           pen.style := PenStyle;
