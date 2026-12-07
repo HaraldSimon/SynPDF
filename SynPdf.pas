@@ -4690,7 +4690,9 @@ begin // this function is intented to use with Tj or '
     if B>=Bend4 then
       Save;
     if Font<>nil then
-      include(Font.fWinAnsiUsed,Text^);
+      if Text^=#160 then
+        include(Font.fWinAnsiUsed,' ') else // #160 is written as a space, so code 32 needs a width
+        include(Font.fWinAnsiUsed,Text^);
     case Text^ of
      #0: Break;
      #160: begin        // fixed space is written as normal space
