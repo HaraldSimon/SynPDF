@@ -370,7 +370,7 @@ type
   // - vpEnforcePrintScaling will set the file version to be PDF 1.6
   TPdfViewerPreference = (
     vpHideToolbar, vpHideMenubar, vpHideWindowUI, vpFitWindow, vpCenterWindow,
-    vpEnforcePrintScaling);
+    vpEnforcePrintScaling, vpDisplayDocTitle); // title instead of file name in the title bar, required by PDF/UA
 
   /// set of Viewer preferences
   TPdfViewerPreferences = set of TPdfViewerPreference;
@@ -1509,6 +1509,7 @@ type
     // - warning: setting a value to this propery after creation will call the
     // NewDoc method, therefore will erase all previous content and pages
     // (including Info properties)
+    // - level A only marks the file as tagged; the caller creates the structure elements under StructTreeRoot and the tags in the content (BeginTaggedContent, BeginArtifact), RenderMetaFile writes no tags.
     property PDFA: TPdfALevel read fPDFA write SetPDFA;
     /// the structure tree root of a tagged document (PDF/A level A), nil otherwise
     // - an indirect object: add structure elements to its K entry
@@ -2046,6 +2047,21 @@ type
     procedure BeginMarkedContent(Group: TPdfOptionalContentGroup);
     // ends optional content (layer)
     procedure EndMarkedContent;
+    // marked content for tags
+    /// starts the content of a structure element of a tagged document
+    // - writes /Tag <</MCID n>> BDC; MCID numbers the contents of the page from 0
+    // - the structure element refers to the page with /Pg and to MCID in its K entry
+    // - each BeginTaggedContent must have a corresponding EndTaggedContent
+    // - Tag is escaped like any PDF name, e.g. 'H 1' is written as /H#201
+    // - raise EPdfInvalidValue for an empty Tag or a negative MCID
+    procedure BeginTaggedContent(const Tag: PDFString; MCID: integer);
+    /// starts content without meaning for the text, e.g. lines, backgrounds, headers
+    // - Properties like '/Type /Pagination /Subtype /Header' are written as
+    // /Artifact <<Properties>> BDC, an empty value writes /Artifact BMC
+    // - each BeginArtifact must have a corresponding EndTaggedContent
+    procedure BeginArtifact(const Properties: PDFString='');
+    /// ends the content started by BeginTaggedContent or BeginArtifact
+    procedure EndTaggedContent;
   public
     /// retrieve the current Canvas content stream, i.e. where the PDF
     // commands are to be written to
@@ -2145,6 +2161,8 @@ type
     function GetNonFullScreenPageMode: TPdfPageMode;
     function GetViewerPreference: TPdfViewerPreferences;
     function GetPages: TPdfDictionary;
+    function GetLang: string; // language of the document
+    procedure SetLang(const Value: string);
   protected
     procedure SaveOpenAction;
   public
@@ -2161,6 +2179,9 @@ type
     // - If this entry is absent, viewer applications should use their own current
     // user preference settings
     property ViewerPreference: TPdfViewerPreferences read GetViewerPreference write SetViewerPreference;
+    /// the natural language of the document, e.g. 'de-DE' (BCP 47), '' if none
+    // - required for tagged documents (PDF/A level A, PDF/UA); '' removes the entry
+    property Lang: string read GetLang write SetLang; // language of the document
     /// The page tree node that is the root of the document's page tree
     // - Required, must be an indirect reference
     // - you can set a value to it in order to add some nested pages
@@ -8105,6 +8126,30 @@ begin
     FContents.Writer.Add('EMC'#10);
 end;
 
+// marked content for tags
+procedure TPdfCanvas.BeginTaggedContent(const Tag: PDFString; MCID: integer);
+begin
+  if (Tag='') or (MCID<0) then
+    raise EPdfInvalidValue.CreateFmt('BeginTaggedContent: invalid tag "%s" or MCID %d',[Tag,MCID]);
+  if FContents<>nil then
+    FContents.Writer.Add('/').AddEscapeName(pointer(Tag)).Add(' <</MCID ').Add(MCID).Add('>> BDC'#10); // escaped like TPdfName, so that the tag matches the /S of the structure element
+end;
+
+procedure TPdfCanvas.BeginArtifact(const Properties: PDFString);
+begin
+  if FContents=nil then
+    exit;
+  if Properties='' then
+    FContents.Writer.Add('/Artifact BMC'#10) else
+    FContents.Writer.Add('/Artifact <<').Add(Properties).Add('>> BDC'#10);
+end;
+
+procedure TPdfCanvas.EndTaggedContent;
+begin
+  if FContents<>nil then
+    FContents.Writer.Add('EMC'#10);
+end;
+
 { TPdfDictionaryWrapper }
 
 procedure TPdfDictionaryWrapper.SetData(AData: TPdfDictionary);
@@ -8264,7 +8309,20 @@ end;
 const
   PDF_PAGE_VIEWER_NAMES: array[TPdfViewerPreference] of PDFString = (
     'HideToolbar', 'HideMenubar', 'HideWindowUI', 'FitWindow', 'CenterWindow',
-    'PrintScaling');
+    'PrintScaling', 'DisplayDocTitle'); // DisplayDocTitle
+
+// language of the document
+function TPdfCatalog.GetLang: string;
+begin
+  result := FData.PdfTextStringValueByName('Lang');
+end;
+
+procedure TPdfCatalog.SetLang(const Value: string);
+begin
+  if Value='' then
+    FData.RemoveItem('Lang') else
+    FData.AddItemTextString('Lang', Value);
+end;
 
 function TPdfCatalog.GetViewerPreference: TPdfViewerPreferences;
 var FDictionary: TPdfDictionary;
