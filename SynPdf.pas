@@ -1269,7 +1269,7 @@ type
     // or APDFA1 to true
     // - you can set an encryption instance, by using TPdfEncryption.New()
     constructor Create(AUseOutlines: Boolean=false; ACodePage: integer=0;
-      {$ifdef USE_PDFALEVEL]}APDFA: TPdfALevel=pdfaNone{$else}APDFA1: boolean=false{$endif}
+      {$ifdef USE_PDFALEVEL}APDFA: TPdfALevel=pdfaNone{$else}APDFA1: boolean=false{$endif}
       {$ifdef USE_PDFSECURITY}; AEncryption: TPdfEncryption=nil{$endif}); reintroduce;
     /// release the PDF document instance
     destructor Destroy; override;
@@ -2489,7 +2489,7 @@ type
     /// create the PDF document instance, with a VCL Canvas property
     // - see TPdfDocument.Create connstructor for the arguments expectations
     constructor Create(AUseOutlines: Boolean=false; ACodePage: integer=0;
-      {$ifdef USE_PDFALEVEL]}APDFA: TPdfALevel=pdfaNone{$else}APDFA1: boolean=false{$endif}
+      {$ifdef USE_PDFALEVEL}APDFA: TPdfALevel=pdfaNone{$else}APDFA1: boolean=false{$endif}
       {$ifdef USE_PDFSECURITY}; AEncryption: TPdfEncryption=nil{$endif});
     /// add a Page to the current PDF document
     function AddPage: TPdfPage; override;
@@ -5423,14 +5423,14 @@ begin
 end;
 
 constructor TPdfDocument.Create(AUseOutlines: Boolean; ACodePage: integer;
-  {$ifdef USE_PDFALEVEL]}APDFA: TPdfALevel{$else}APDFA1: boolean{$endif}
+  {$ifdef USE_PDFALEVEL}APDFA: TPdfALevel{$else}APDFA1: boolean{$endif}
   {$ifdef USE_PDFSECURITY}; AEncryption: TPdfEncryption{$endif});
 var LFont: TLogFontW; // TLogFontW to add to FTrueTypeFonts array as UTF-8
     i: integer;
 begin
   fPDFMetaDataExtention:='';
 
-  {$ifdef USE_PDFALEVEL]}
+  {$ifdef USE_PDFALEVEL}
   fPDFA:=APDFA;
   {$else}
   if APDFA1 then
@@ -9033,7 +9033,7 @@ begin
 end;
 
 constructor TPdfDocumentGDI.Create(AUseOutlines: Boolean; ACodePage: integer;
-  {$ifdef USE_PDFALEVEL]}APDFA: TPdfALevel{$else}APDFA1: boolean{$endif}
+  {$ifdef USE_PDFALEVEL}APDFA: TPdfALevel{$else}APDFA1: boolean{$endif}
   {$ifdef USE_PDFSECURITY}; AEncryption: TPdfEncryption{$endif});
 begin
   inherited;
