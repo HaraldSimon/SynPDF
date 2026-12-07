@@ -1519,7 +1519,7 @@ type
     // - default is 'Synopse PDF engine ' followed by the framework version
     property PDFProducer : PDFString read fPDFProducer write fPDFProducer;
     // Property for specifying additional metadata
-    property PDFMetaDataExtention : PDFString read fPDFMetaDataExtention write fPDFMetaDataExtention;
+    property PDFMetaDataExtention : PDFString read fPDFMetaDataExtention write fPDFMetaDataExtention; // inserted unchecked and bytewise into rdf:RDF, pass only well-formed rdf:Description elements in UTF-8
   end;
 
   /// a PDF page
