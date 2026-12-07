@@ -9739,6 +9739,7 @@ type
     procedure NeedBrushAndPen;
     procedure FlushPenBrush;
     procedure SelectObjectFromIndex(iObject: integer);
+    procedure UpdateHatchBrush;
     procedure TextOut(var R: TEMRExtTextOut);
     procedure ScaleMatrix(Custom: PXForm; iMode: Integer);
     procedure HandleComment(Kind: TPdfGDIComment; P: PAnsiChar; Len: integer);
@@ -9813,12 +9814,16 @@ begin
     ViewSize := PEMRSetViewPortExtEx(R)^.szlExtent;
   EMR_SETVIEWPORTORGEX:
     ViewOrg := PEMRSetViewPortOrgEx(R)^.ptlOrigin;
-  EMR_SETBKMODE:
+  EMR_SETBKMODE: begin
     font.BkMode := PEMRSetBkMode(R)^.iMode;
-  EMR_SETBKCOLOR:
+    E.UpdateHatchBrush; // the VCL sets the mode only after the brush
+  end;
+  EMR_SETBKCOLOR: begin
     if PEMRSetBkColor(R)^.crColor=cardinal(clNone) then
       font.BkColor := 0 else
       font.BkColor := PEMRSetBkColor(R)^.crColor;
+    E.UpdateHatchBrush;
+  end;
   EMR_SETTEXTCOLOR:
     if PEMRSetTextColor(R)^.crColor=cardinal(clNone) then
       font.Color := 0 else
@@ -10460,6 +10465,8 @@ begin
   fPenStyle := -1;
   fPenWidth := -1;
   DC[0].brush.null := true;
+  DC[0].font.BkMode := OPAQUE; // GDI defaults for the hatch
+  DC[0].font.BkColor := clWhite;
   fInitTransformMatrix := DefaultIdentityMatrix;
   DC[0].WorldTransform := fInitTransformMatrix;
   fInitMetaRgn := PdfBox(0, 0, 0, 0);
@@ -10699,17 +10706,31 @@ begin
   end;
 end;
 
+// UpdateHatchBrush approximates a hatch brush by the background color, no fill with TRANSPARENT; BkMode and BkColor at drawing time apply.
+
+procedure TPdfEnum.UpdateHatchBrush;
+begin
+  with DC[nDC] do
+    if brush.style=BS_HATCHED then begin
+      brush.null := font.BkMode=TRANSPARENT;
+      brush.color := font.BkColor;
+    end;
+end;
+
 procedure TPdfEnum.SelectObjectFromIndex(iObject: integer);
 begin
   with DC[nDC] do begin
     if iObject<0 then begin // stock object?
       iObject := iObject and $7fffffff;
       case iObject of
-        NULL_BRUSH:
+        NULL_BRUSH: begin
           brush.null := true;
+          brush.style := BS_NULL; // no more hatch
+        end;
         WHITE_BRUSH..BLACK_BRUSH: begin
           brush.color := STOCKBRUSHCOLOR[iObject];
           brush.null := false;
+          brush.style := BS_SOLID;
         end;
         NULL_PEN: begin
           pen.style := PS_NULL;
@@ -10734,6 +10755,7 @@ begin
           brush.null := BrushNull;
           brush.color := BrushColor;
           brush.style := BrushStyle;
+          UpdateHatchBrush;
         end;
         OBJ_FONT: begin
           font.spec := FontSpec;
