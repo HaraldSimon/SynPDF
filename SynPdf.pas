@@ -9695,6 +9695,7 @@ type
       null: boolean;
       color: integer;
       style: integer;
+      mono: single; // with BS_PATTERN share of set bits of a monochrome pattern
     end;
     // current selected font
     font: record
@@ -9725,7 +9726,7 @@ type
       case kind: integer of
       OBJ_PEN:   (PenColor, PenStyle: integer; PenWidth: Single);
       OBJ_FONT:  (FontSpec: TFontSpec; LogFont: TLogFontW);
-      OBJ_BRUSH: (BrushColor: integer; BrushNull: boolean; BrushStyle: integer);
+      OBJ_BRUSH: (BrushColor: integer; BrushNull: boolean; BrushStyle: integer; BrushMono: single); // BrushMono like brush.mono
     end;
     // SaveDC/RestoreDC stack
     nDC: integer;
@@ -9739,7 +9740,7 @@ type
     procedure NeedBrushAndPen;
     procedure FlushPenBrush;
     procedure SelectObjectFromIndex(iObject: integer);
-    procedure UpdateHatchBrush;
+    procedure UpdateBrushColors;
     procedure TextOut(var R: TEMRExtTextOut);
     procedure ScaleMatrix(Custom: PXForm; iMode: Integer);
     procedure HandleComment(Kind: TPdfGDIComment; P: PAnsiChar; Len: integer);
@@ -9781,6 +9782,50 @@ end;
 
 /// EMF enumeration callback function, called from GDI
 // - draw most content on PDF canvas (do not render 100% GDI content yet)
+// DibAverageColor returns the average color of a DIB by scaling it down to one pixel.
+
+function DibAverageColor(Bmi: PBitmapInfo; Bits: pointer; Usage: cardinal): integer;
+var ScreenDC, MemDC: HDC;
+    Bmp, Old: HBITMAP;
+begin
+  ScreenDC := GetDC(0);
+  MemDC := CreateCompatibleDC(ScreenDC);
+  Bmp := CreateCompatibleBitmap(ScreenDC,1,1);
+  ReleaseDC(0,ScreenDC);
+  Old := SelectObject(MemDC,Bmp);
+  try
+    SetStretchBltMode(MemDC,HALFTONE);
+    SetBrushOrgEx(MemDC,0,0,nil);
+    with Bmi^.bmiHeader do
+      StretchDIBits(MemDC,0,0,1,1,0,0,biWidth,Abs(biHeight),Bits,Bmi^,Usage,SRCCOPY);
+    result := integer(GetPixel(MemDC,0,0) and $FFFFFF);
+  finally
+    SelectObject(MemDC,Old);
+    DeleteObject(Bmp);
+    DeleteDC(MemDC);
+  end;
+end;
+
+// DibSetBitShare returns the share of set bits of a 1-bit DIB whose rows are padded to 4 bytes.
+
+function DibSetBitShare(Bmi: PBitmapInfo; Bits: PByteArray): single;
+var x, y, Width, Height, Stride, Count: integer;
+begin
+  Width := Bmi^.bmiHeader.biWidth;
+  Height := Abs(Bmi^.bmiHeader.biHeight);
+  Stride := ((Width+31) shr 5)*4;
+  Count := 0;
+  for y := 0 to Height-1 do begin
+    for x := 0 to Width-1 do begin
+      if Bits[y*Stride+x shr 3] and ($80 shr (x and 7))<>0 then
+        inc(Count);
+    end;
+  end;
+  if (Width>0) and (Height>0) then
+    result := Count/(Width*Height) else
+    result := 0;
+end;
+
 function EnumEMFFunc(DC: HDC; var Table: THandleTable; R: PEnhMetaRecord;
    NumObjects: DWord; E: TPdfEnum): LongBool; stdcall;
 var i: integer;
@@ -9816,18 +9861,20 @@ begin
     ViewOrg := PEMRSetViewPortOrgEx(R)^.ptlOrigin;
   EMR_SETBKMODE: begin
     font.BkMode := PEMRSetBkMode(R)^.iMode;
-    E.UpdateHatchBrush; // the VCL sets the mode only after the brush
+    E.UpdateBrushColors; // the VCL sets the mode only after the brush
   end;
   EMR_SETBKCOLOR: begin
     if PEMRSetBkColor(R)^.crColor=cardinal(clNone) then
       font.BkColor := 0 else
       font.BkColor := PEMRSetBkColor(R)^.crColor;
-    E.UpdateHatchBrush;
+    E.UpdateBrushColors;
   end;
-  EMR_SETTEXTCOLOR:
+  EMR_SETTEXTCOLOR: begin
     if PEMRSetTextColor(R)^.crColor=cardinal(clNone) then
       font.Color := 0 else
       font.Color := PEMRSetTextColor(R)^.crColor;
+    E.UpdateBrushColors; // monochrome patterns draw 0 bits in the text color
+  end;
   EMR_SETTEXTALIGN:
     font.Align := PEMRSetTextAlign(R)^.iMode;
   EMR_EXTTEXTOUTA, EMR_EXTTEXTOUTW:
@@ -9855,6 +9902,21 @@ begin
         BrushColor := lb.lbColor;
         BrushNull := (lb.lbStyle=BS_NULL);
         BrushStyle := lb.lbStyle;
+      end;
+  EMR_CREATEDIBPATTERNBRUSHPT, EMR_CREATEMONOBRUSH: // pattern approximated as average color
+    with PEMRCreateDIBPatternBrushPt(R)^ do
+    if (ihBrush-1<cardinal(length(E.Obj))) and (offBmi<>0) and (offBits<>0) then
+      with E.obj[ihBrush-1] do begin
+        kind := OBJ_BRUSH;
+        BrushNull := false;
+        if (R^.iType=EMR_CREATEMONOBRUSH) and (PBitmapInfo(PAnsiChar(R)+offBmi)^.bmiHeader.biBitCount=1) then begin
+          BrushColor := 0; // color only when selecting and drawing, from the text and background color
+          BrushStyle := BS_PATTERN;
+          BrushMono := DibSetBitShare(PBitmapInfo(PAnsiChar(R)+offBmi),PByteArray(PAnsiChar(R)+offBits));
+        end else begin
+          BrushColor := DibAverageColor(PBitmapInfo(PAnsiChar(R)+offBmi),PAnsiChar(R)+offBits,iUsage);
+          BrushStyle := BS_SOLID;
+        end;
       end;
   EMR_EXTCREATEFONTINDIRECTW:
     E.CreateFont(PEMRExtCreateFontIndirect(R));
@@ -10706,14 +10768,30 @@ begin
   end;
 end;
 
-// UpdateHatchBrush approximates a hatch brush by the background color, no fill with TRANSPARENT; BkMode and BkColor at drawing time apply.
+// UpdateBrushColors derives the color of hatch and monochrome pattern from the state when drawing: hatch as background color, no fill with TRANSPARENT; monochrome pattern as mix of text and background color by the share of set bits.
 
-procedure TPdfEnum.UpdateHatchBrush;
+procedure TPdfEnum.UpdateBrushColors;
+
+  function Mix(Text, Back: integer; Share: single): integer;
+  var i: integer;
+  begin
+    result := 0;
+    for i := 0 to 2 do begin
+      result := result or (integer(Round(((Text shr (i*8)) and $FF)*(1-Share)+((Back shr (i*8)) and $FF)*Share)) shl (i*8));
+    end;
+  end;
+
 begin
   with DC[nDC] do
-    if brush.style=BS_HATCHED then begin
-      brush.null := font.BkMode=TRANSPARENT;
-      brush.color := font.BkColor;
+    case brush.style of
+      BS_HATCHED: begin
+        brush.null := font.BkMode=TRANSPARENT;
+        brush.color := font.BkColor;
+      end;
+      BS_PATTERN: begin // 0 bits in the text color, 1 bits in the background color, regardless of BkMode
+        brush.null := false;
+        brush.color := Mix(font.Color,font.BkColor,brush.mono);
+      end;
     end;
 end;
 
@@ -10755,7 +10833,8 @@ begin
           brush.null := BrushNull;
           brush.color := BrushColor;
           brush.style := BrushStyle;
-          UpdateHatchBrush;
+          brush.mono := BrushMono;
+          UpdateBrushColors;
         end;
         OBJ_FONT: begin
           font.spec := FontSpec;
