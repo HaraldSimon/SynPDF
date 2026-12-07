@@ -9843,6 +9843,216 @@ begin
     result := 0;
 end;
 
+// EmfRecordValid checks that all fields and variable parts read by EnumEMFFunc lie within nSize.
+
+function EmfRecordValid(R: PEnhMetaRecord): boolean;
+var Size: cardinal;
+
+  function Ofs(aField: pointer): PtrInt;
+  begin
+    result := PAnsiChar(aField)-PAnsiChar(nil);
+  end;
+
+  function Fixed(const aSize: Int64): boolean;
+  begin
+    result := aSize<=Size;
+  end;
+
+  function Fits(const aOffset, aLen: Int64): boolean;
+  begin
+    result := (aOffset>=0) and (aLen>=0) and (aOffset+aLen<=Size);
+  end;
+
+  function Dib(offBmi, cbBmi, offBits, cbBits, Usage: cardinal; Lines: Int64): boolean;
+  var H: PBitmapInfoHeader;
+      Colors, Needed: Int64;
+  begin
+    result := true;
+    if (offBmi=0) or (offBits=0) then
+      exit; // without image EnumEMFFunc skips the record
+    result := false;
+    if not Fits(offBmi,cbBmi) or not Fits(offBits,cbBits) or (cbBmi<SizeOf(TBitmapInfoHeader)) then
+      exit;
+    H := pointer(PAnsiChar(R)+offBmi);
+    if (H^.biSize<SizeOf(TBitmapInfoHeader)) or (H^.biSize>cbBmi) or (H^.biWidth<0) then
+      exit;
+    Colors := H^.biClrUsed;
+    if (Colors=0) and (H^.biBitCount in [1,4,8]) then
+      Colors := 1 shl H^.biBitCount;
+    case Usage of
+      DIB_RGB_COLORS: Colors := Colors*4;
+      DIB_PAL_COLORS: Colors := Colors*2;
+      else            Colors := 0;
+    end;
+    if (H^.biCompression=BI_BITFIELDS) and (H^.biSize=SizeOf(TBitmapInfoHeader)) then
+      inc(Colors,12);
+    if H^.biSize+Colors>cbBmi then
+      exit;
+    if (Lines<0) or (Lines>Abs(Int64(H^.biHeight))) then
+      Lines := Abs(Int64(H^.biHeight));
+    if (H^.biCompression=BI_RGB) or (H^.biCompression=BI_BITFIELDS) then
+      Needed := ((Int64(H^.biWidth)*H^.biBitCount+31) shr 5)*4*Lines else
+      Needed := H^.biSizeImage;
+    result := Needed<=cbBits;
+  end;
+
+  function PolyPoly(aHeader: PtrInt; nPolys, Count, aItemSize: cardinal): boolean;
+  var i: cardinal;
+      Sum: Int64;
+      Counts: PCardinalArray;
+  begin
+    result := Fits(aHeader,Int64(nPolys)*4+Int64(Count)*aItemSize);
+    if not result then
+      exit;
+    Counts := pointer(PAnsiChar(R)+aHeader);
+    Sum := 0;
+    for i := 1 to nPolys do begin
+      if Counts[i-1]=0 then begin // PolyPoly reads the first point of each part
+        result := false;
+        exit;
+      end;
+      inc(Sum,Counts[i-1]);
+    end;
+    result := Sum<=Count;
+  end;
+
+  function Gradient(G: PEMGradientFill): boolean;
+  var i, n: cardinal;
+      Index: PCardinalArray;
+  begin
+    case G^.ulMode of
+      GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V: n := 2;
+      GRADIENT_FILL_TRIANGLE: n := 3;
+      else n := 0;
+    end;
+    result := Fits(Ofs(@PEMGradientFill(nil)^.Ver),
+      Int64(G^.nVer)*SizeOf(TTriVertex)+Int64(G^.nTri)*n*4);
+    if not result then
+      exit;
+    Index := pointer(PAnsiChar(@G^.Ver)+G^.nVer*SizeOf(TTriVertex));
+    for i := 1 to G^.nTri*n do
+      if Index[i-1]>=G^.nVer then begin
+        result := false;
+        exit;
+      end;
+  end;
+
+  function Text(const T: TEMRExtTextOut): boolean;
+  var CharSize, DxSize: Int64;
+  begin
+    if (T.emr.iType=EMR_EXTTEXTOUTA) and (T.emrtext.fOptions and ETO_GLYPH_INDEX=0) then
+      CharSize := 1 else
+      CharSize := 2;
+    result := Fits(T.emrtext.offString,CharSize*T.emrtext.nChars);
+    if result and (T.emrtext.offDx<>0) then begin
+      DxSize := 4;
+      if T.emrtext.fOptions and ETO_PDY<>0 then
+        DxSize := 8;
+      result := Fits(T.emrtext.offDx,DxSize*T.emrtext.nChars);
+    end;
+  end;
+
+begin
+  Size := R^.nSize;
+  case R^.iType of
+  EMR_HEADER:
+    result := Fixed(88); // basic header up to szlMillimeters
+  EMR_SETWINDOWEXTEX, EMR_SETWINDOWORGEX, EMR_SETVIEWPORTEXTEX, EMR_SETVIEWPORTORGEX,
+  EMR_MOVETOEX, EMR_LINETO:
+    result := Fixed(SizeOf(TEMRSetViewportExtEx));
+  EMR_SETBKMODE, EMR_SETBKCOLOR, EMR_SETTEXTCOLOR, EMR_SETTEXTALIGN, EMR_RESTOREDC,
+  EMR_DELETEOBJECT, EMR_SELECTOBJECT, EMR_SETMITERLIMIT, EMR_SETMAPMODE,
+  EMR_SETPOLYFILLMODE, EMR_SETSTRETCHBLTMODE, EMR_SETARCDIRECTION:
+    result := Fixed(SizeOf(TEMRSetTextColor));
+  EMR_SETWORLDTRANSFORM:
+    result := Fixed(SizeOf(TEMRSetWorldTransform));
+  EMR_MODIFYWORLDTRANSFORM:
+    result := Fixed(SizeOf(TEMRModifyWorldTransform));
+  EMR_CREATEPEN:
+    result := Fixed(SizeOf(TEMRCreatePen));
+  EMR_CREATEBRUSHINDIRECT:
+    result := Fixed(SizeOf(TEMRCreateBrushIndirect));
+  EMR_CREATEDIBPATTERNBRUSHPT, EMR_CREATEMONOBRUSH:
+    with PEMRCreateDIBPatternBrushPt(R)^ do
+      result := Fixed(SizeOf(TEMRCreateDIBPatternBrushPt)) and
+        Dib(offBmi,cbBmi,offBits,cbBits,iUsage,-1);
+  EMR_EXTCREATEFONTINDIRECTW:
+    result := Fixed(Ofs(@PEMRExtCreateFontIndirect(nil)^.elfw.elfLogFont)+SizeOf(TLogFontW));
+  EMR_EXTCREATEPEN:
+    result := Fixed(Ofs(@PEMRExtCreatePen(nil)^.elp.elpHatch));
+  EMR_RECTANGLE, EMR_ELLIPSE:
+    result := Fixed(SizeOf(PEMRRectangle(nil)^));
+  EMR_INTERSECTCLIPRECT:
+    result := Fixed(SizeOf(PEMRIntersectClipRect(nil)^));
+  EMR_ROUNDRECT:
+    result := Fixed(SizeOf(TEMRRoundRect));
+  EMR_ARC, EMR_ARCTO, EMR_PIE, EMR_CHORD:
+    result := Fixed(SizeOf(TEMRArc));
+  EMR_SETPIXELV:
+    result := Fixed(SizeOf(TEMRSetPixelV));
+  EMR_FILLRGN:
+    result := Fixed(Ofs(@PEMRFillRgn(nil)^.RgnData)) and
+      (PEMRFillRgn(R)^.cbRgnData>=SizeOf(TRgnDataHeader)) and
+      Fits(Ofs(@PEMRFillRgn(nil)^.RgnData),PEMRFillRgn(R)^.cbRgnData);
+  EMR_EXTSELECTCLIPRGN:
+    result := Fixed(Ofs(@PEMRExtSelectClipRgn(nil)^.RgnData)) and
+      Fits(Ofs(@PEMRExtSelectClipRgn(nil)^.RgnData),PEMRExtSelectClipRgn(R)^.cbRgnData);
+  EMR_EXTTEXTOUTA, EMR_EXTTEXTOUTW:
+    result := Fixed(SizeOf(TEMRExtTextOut)) and Text(PEMRExtTextOut(R)^);
+  EMR_POLYGON, EMR_POLYLINE, EMR_POLYBEZIER, EMR_POLYBEZIERTO, EMR_POLYLINETO:
+    result := Fixed(Ofs(@PEMRPolyline(nil)^.aptl)) and
+      Fits(Ofs(@PEMRPolyline(nil)^.aptl),Int64(PEMRPolyline(R)^.cptl)*SizeOf(TPointL));
+  EMR_POLYGON16, EMR_POLYLINE16, EMR_POLYBEZIER16, EMR_POLYBEZIERTO16, EMR_POLYLINETO16:
+    result := Fixed(Ofs(@PEMRPolyline16(nil)^.apts)) and
+      Fits(Ofs(@PEMRPolyline16(nil)^.apts),Int64(PEMRPolyline16(R)^.cpts)*SizeOf(TSmallPoint));
+  EMR_POLYDRAW:
+    result := Fixed(Ofs(@PEMRPolyDraw(nil)^.aptl)) and
+      Fits(Ofs(@PEMRPolyDraw(nil)^.aptl),Int64(PEMRPolyDraw(R)^.cptl)*(SizeOf(TPointL)+1));
+  EMR_POLYDRAW16:
+    result := Fixed(Ofs(@PEMRPolyDraw16(nil)^.apts)) and
+      Fits(Ofs(@PEMRPolyDraw16(nil)^.apts),Int64(PEMRPolyDraw16(R)^.cpts)*(SizeOf(TSmallPoint)+1));
+  EMR_POLYPOLYGON, EMR_POLYPOLYLINE:
+    result := Fixed(Ofs(@PEMRPolyPolyline(nil)^.aPolyCounts)) and
+      PolyPoly(Ofs(@PEMRPolyPolyline(nil)^.aPolyCounts),PEMRPolyPolyline(R)^.nPolys,
+        PEMRPolyPolyline(R)^.cptl,SizeOf(TPointL));
+  EMR_POLYPOLYGON16, EMR_POLYPOLYLINE16:
+    result := Fixed(Ofs(@PEMRPolyPolyline16(nil)^.aPolyCounts)) and
+      PolyPoly(Ofs(@PEMRPolyPolyline16(nil)^.aPolyCounts),PEMRPolyPolyline16(R)^.nPolys,
+        PEMRPolyPolyline16(R)^.cpts,SizeOf(TSmallPoint));
+  EMR_BITBLT:
+    with PEMRBitBlt(R)^ do
+      result := Fixed(SizeOf(TEMRBitBlt)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,-1);
+  EMR_STRETCHBLT:
+    with PEMRStretchBlt(R)^ do
+      result := Fixed(SizeOf(TEMRStretchBlt)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,-1);
+  EMR_STRETCHDIBITS:
+    with PEMRStretchDIBits(R)^ do
+      result := Fixed(SizeOf(TEMRStretchDIBits)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,-1);
+  EMR_TRANSPARENTBLT:
+    with PEMRTransparentBLT(R)^ do
+      result := Fixed(SizeOf(TEMRTransparentBLT)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,-1);
+  EMR_SETDIBITSTODEVICE:
+    with PEMRSetDIBitsToDevice(R)^ do
+      result := Fixed(SizeOf(TEMRSetDIBitsToDevice)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,cScans);
+  EMR_ALPHABLEND:
+    with PEMRAlphaBlend(R)^ do
+      result := Fixed(SizeOf(TEMRAlphaBlend)) and
+        Dib(offBmiSrc,cbBmiSrc,offBitsSrc,cbBitsSrc,iUsageSrc,-1);
+  EMR_GDICOMMENT:
+    result := Fixed(Ofs(@PEMRGDICOMMENT(nil)^.Data)) and
+      Fits(Ofs(@PEMRGDICOMMENT(nil)^.Data),PEMRGDICOMMENT(R)^.cbData);
+  EMR_GRADIENTFILL:
+    result := Fixed(Ofs(@PEMGradientFill(nil)^.Ver)) and Gradient(PEMGradientFill(R));
+  else
+    result := true;
+  end;
+end;
+
 function EnumEMFFunc(DC: HDC; var Table: THandleTable; R: PEnhMetaRecord;
    NumObjects: DWord; E: TPdfEnum): LongBool; stdcall;
 var i: integer;
@@ -9851,6 +10061,8 @@ var i: integer;
     BmiCopy: RawByteString; // change the bitmap header without changing the metafile
 begin
   result := true;
+  if not EmfRecordValid(R) then // do not read fields and offsets beyond the record
+    raise EPdfInvalidValue.CreateFmt('RenderMetaFile: invalid EMF record %d',[R^.iType]);
   with E.DC[E.nDC] do
   case R^.iType of
   EMR_HEADER: begin
@@ -10041,7 +10253,7 @@ begin
     E.FillRectangle(PRgnDataHeader(@PEMRFillRgn(R)^.RgnData[0])^.rcBound,false);
   end;
   EMR_POLYGON, EMR_POLYLINE, EMR_POLYGON16, EMR_POLYLINE16:
-  if not brush.null or not pen.null then begin
+  if (PEMRPolyLine(R)^.cptl>0) and (not brush.null or not pen.null) then begin // read nothing without points, cpts is at the same position as cptl
     if R^.iType in [EMR_POLYGON,EMR_POLYGON16] then
       E.NeedBrushAndPen else
       E.NeedPen;
@@ -10077,11 +10289,11 @@ begin
   end;
   EMR_POLYPOLYGON, EMR_POLYPOLYGON16, EMR_POLYPOLYLINE, EMR_POLYPOLYLINE16:
     E.PolyPoly(PEMRPolyPolygon(R), R^.iType);
-  EMR_POLYBEZIER: begin
+  EMR_POLYBEZIER: if PEMRPolyBezier(R)^.cptl>0 then begin // read nothing without points
     if not pen.null then
       E.NeedPen;
     E.Canvas.MoveToI(PEMRPolyBezier(R)^.aptl[0].X,PEMRPolyBezier(R)^.aptl[0].Y);
-    for i := 0 to (PEMRPolyBezier(R)^.cptl div 3)-1 do
+    for i := 0 to ((PEMRPolyBezier(R)^.cptl-1) div 3)-1 do // three points per curve after the start point
       E.Canvas.CurveToCI(PEMRPolyBezier(R)^.aptl[i*3+1].X,PEMRPolyBezier(R)^.aptl[i*3+1].Y,
         PEMRPolyBezier(R)^.aptl[i*3+2].X,PEMRPolyBezier(R)^.aptl[i*3+2].Y,
         PEMRPolyBezier(R)^.aptl[i*3+3].X,PEMRPolyBezier(R)^.aptl[i*3+3].Y);
@@ -10094,12 +10306,12 @@ begin
         E.Canvas.Stroke else
         E.Canvas.NewPath;
   end;
-  EMR_POLYBEZIER16: begin
+  EMR_POLYBEZIER16: if PEMRPolyBezier16(R)^.cpts>0 then begin // read nothing without points
     if not pen.null then
       E.NeedPen;
     E.Canvas.MoveToI(PEMRPolyBezier16(R)^.apts[0].X,PEMRPolyBezier16(R)^.apts[0].Y);
     if PEMRPolyBezier16(R)^.cpts>0 then begin
-      for i := 0 to (PEMRPolyBezier16(R)^.cpts div 3)-1 do
+      for i := 0 to ((PEMRPolyBezier16(R)^.cpts-1) div 3)-1 do // three points per curve after the start point
         E.Canvas.CurveToCI(PEMRPolyBezier16(R)^.apts[i*3+1].X,PEMRPolyBezier16(R)^.apts[i*3+1].Y,
           PEMRPolyBezier16(R)^.apts[i*3+2].X,PEMRPolyBezier16(R)^.apts[i*3+2].Y,
           PEMRPolyBezier16(R)^.apts[i*3+3].X,PEMRPolyBezier16(R)^.apts[i*3+3].Y);
@@ -10362,7 +10574,10 @@ begin
   EMR_SETMETARGN:
     E.SetMetaRgn;
   EMR_EXTSELECTCLIPRGN:
-    E.ExtSelectClipRgn(@PEMRExtSelectClipRgn(R)^.RgnData[0],PEMRExtSelectClipRgn(R)^.iMode);
+    if PEMRExtSelectClipRgn(R)^.cbRgnData>=SizeOf(TRgnDataHeader) then
+      E.ExtSelectClipRgn(@PEMRExtSelectClipRgn(R)^.RgnData[0],PEMRExtSelectClipRgn(R)^.iMode) else
+    if PEMRExtSelectClipRgn(R)^.iMode=RGN_COPY then
+      ClipRgnNull := true; // without region data RGN_COPY resets the clipping
   EMR_INTERSECTCLIPRECT:
     ClipRgn := E.IntersectClipRect(E.Canvas.BoxI(PEMRIntersectClipRect(r)^.rclClip,true),ClipRgn);
   EMR_SETMAPMODE:
