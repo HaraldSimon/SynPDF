@@ -9112,8 +9112,11 @@ end;
 
 constructor TPdfPage.Create(ADoc: TPdfDocument);
 begin
-  if ADoc=nil then // e.g. for TPdfForm.Create
-    inherited Create(nil) else begin
+  if ADoc=nil then begin // e.g. for TPdfForm.Create
+    inherited Create(nil);
+    FMediaBox := TPdfArray.Create(nil,[0,0,0,0]); // the helper page of TPdfForm needs a MediaBox too, SetPageHeight accesses it
+    AddItem('MediaBox',FMediaBox);
+  end else begin
     inherited Create(ADoc.FXRef);
     fDoc := ADoc;
     // set page size
@@ -11138,7 +11141,8 @@ begin
         RenderMetaFile(aMetaFile);
       finally
         if oldPage<>nil then
-          SetPage(oldPage);
+          SetPage(oldPage) else
+          FPage := nil; // otherwise FPage points to the helper page freed below
       end;
     end;
     FAttributes.AddItem('Type','XObject');
