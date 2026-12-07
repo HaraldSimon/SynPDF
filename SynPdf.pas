@@ -11920,6 +11920,7 @@ var nspace,i: integer;
     WorldRotated: boolean; // text matrix from the world transform
     DXStep: integer; // distance of the dx values in the DX field, 2 with ETO_PDY
     PageSignX, PageSignY: integer; // -1 if the mapping mode inverts x or y, e.g. y upwards with MM_LOMETRIC
+    TmA, TmB, TmC, TmD: single; // text matrix under world rotation, for each character with exact positioning
     ClipWorld: boolean; // clipping from rcl through the world transform
     wW, measW, W,H,hscale: Single;
     DX: PIntegerArray; // not handled during drawing yet
@@ -12056,7 +12057,7 @@ begin
       if (Positioning=tpSetTextJustification) and
          ((nspace=0) or ((W-measW)<nspace)) then
           Positioning := tpKerningFromAveragePosition;
-      if (Positioning=tpExactTextCharacterPositining) and ((font.spec.angle<>0) or WorldRotated) then // BT resets the text matrix
+      if (Positioning=tpExactTextCharacterPositining) and (font.spec.angle<>0) and not WorldRotated then // BT resets the text matrix; under world rotation each character gets its own
         Positioning := tpKerningFromAveragePosition;
       case Positioning of
       tpSetTextJustification:
@@ -12186,14 +12187,13 @@ begin
       PageSignY := 1;
       if (Canvas.fViewSize.cy<0)<>(Canvas.fWinSize.cy<0) then
         PageSignY := -1;
-      Canvas.SetTextMatrix(PageSignX*(acos*WorldTransform.eM11-asin*WorldTransform.eM21), // baseline through world and page, y points upwards in the PDF
-        -PageSignY*(acos*WorldTransform.eM12-asin*WorldTransform.eM22),
-        -PageSignX*(asin*WorldTransform.eM11+acos*WorldTransform.eM21), // top of the glyphs
-        PageSignY*(asin*WorldTransform.eM12+acos*WorldTransform.eM22),
+      TmA := PageSignX*(acos*WorldTransform.eM11-asin*WorldTransform.eM21); // baseline through world and page, y points upwards in the PDF
+      TmB := -PageSignY*(acos*WorldTransform.eM12-asin*WorldTransform.eM22);
+      TmC := -PageSignX*(asin*WorldTransform.eM11+acos*WorldTransform.eM21); // top of the glyphs
+      TmD := PageSignY*(asin*WorldTransform.eM12+acos*WorldTransform.eM22);
+      Canvas.SetTextMatrix(TmA,TmB,TmC,TmD,
         Canvas.I2X(PosX * WorldTransform.eM11 + PosY * WorldTransform.eM21 + WorldTransform.eDx),
-        Canvas.I2Y(PosX * WorldTransform.eM12 + PosY * WorldTransform.eM22 + WorldTransform.eDy));
-      PosX := 0;
-      PosY := 0;
+        Canvas.I2Y(PosX * WorldTransform.eM12 + PosY * WorldTransform.eM22 + WorldTransform.eDy)); // PosX and PosY stay the logical reference point
     end
     else
     begin
@@ -12216,10 +12216,18 @@ begin
           Canvas.ShowText(@tmpChar,false);
           if integer(cur)=nChars-1 then
             break;
-          PosX := PosX+DX^[cur*cardinal(DXStep)];
           Canvas.EndText;
           Canvas.BeginText;
-          Canvas.MoveTextPoint(Canvas.I2X(PosX),Canvas.I2Y(PosY));
+          if WorldRotated then begin // along the logical baseline (cos,-sin), text matrix per character
+            PosX := PosX+DX^[cur*cardinal(DXStep)]*acos;
+            PosY := PosY-DX^[cur*cardinal(DXStep)]*asin;
+            Canvas.SetTextMatrix(TmA,TmB,TmC,TmD,
+              Canvas.I2X(PosX * WorldTransform.eM11 + PosY * WorldTransform.eM21 + WorldTransform.eDx),
+              Canvas.I2Y(PosX * WorldTransform.eM12 + PosY * WorldTransform.eM22 + WorldTransform.eDy));
+          end else begin
+            PosX := PosX+DX^[cur*cardinal(DXStep)];
+            Canvas.MoveTextPoint(Canvas.I2X(PosX),Canvas.I2Y(PosY));
+          end;
           inc(cur);
         until false;
       end else
