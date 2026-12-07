@@ -2296,6 +2296,7 @@ type
     // - in Unicode Fonts for all available glyphs from TPdfTTF values
     fUsedWideChar: TSortedWordArray;
     fUsedWide: TUsedWide;
+    fUnmappedGlyphs: TSortedWordArray; // in WinAnsi fonts the glyphs from ShowGlyph without a character in the cmap
     fHGDI: HGDIOBJ;
     fFixedWidth: boolean;
     fFontDescriptor: TPdfDictionary;
@@ -6413,6 +6414,7 @@ const
   TTFCFP_FLAGS_SUBSET = 1;
   TTFMFP_SUBSET = 0;
   TTFCFP_FLAGS_TTC = 4;
+  TTFCFP_FLAGS_GLYPHLIST = 8; // the keep list holds glyph numbers instead of characters
   HEAD_TABLE = $64616568; // 'head'
   TTCF_TABLE = $66637474; // 'ttcf'
 
@@ -8332,6 +8334,7 @@ begin
         exit;
       end;
   // result may be aGlyph if this glyph doesn't exist in the CMAP content
+  WinAnsiFont.fUnmappedGlyphs.Add(aGlyph); // for /W and the subset
 end;
 
 constructor TPdfFontTrueType.Create(ADoc: TPdfDocument; AFontIndex: integer;
@@ -8745,6 +8748,9 @@ var c: AnsiChar;
     SubSetMem: cardinal;
     SubSetSize: cardinal;
     Used: TSortedWordArray;
+    ABC: TABC;
+    KeepFlags: Word;
+    Glyph: Word;
     usFlags: Word;  // For CreateFontPackage
     ttcIndex: Word; // For CreateFontPackage
     tableTag: Longword;
@@ -8833,6 +8839,10 @@ begin
         with WinAnsiFont.fUsedWide[i] do
           if int<>0 then
             WR.Add(Glyph).Add('[').Add(Width).Add(']');
+      with WinAnsiFont.fUnmappedGlyphs do // glyphs without characters, width from GDI at 1000 units
+        for i := 0 to integer(Count)-1 do
+          if GetCharABCWidthsI(fDoc.GetDCWithFont(WinAnsiFont),Values[i],1,nil,ABC) then
+            WR.Add(Values[i]).Add('[').Add(ABC.abcA+integer(ABC.abcB)+ABC.abcC).Add(']');
       Descendant.AddItem('W',TPdfRawText.Create(WR.Add(']').ToPDFString));
       Descendant.AddItem('FontDescriptor',WinAnsiFont.fFontDescriptor);
       fDoc.FXref.AddObject(Descendant);
@@ -8937,22 +8947,37 @@ begin
               if (FontSub<>0) and (@CreateFontPackage<>nil) then begin
                 // subset magic is done by Windows (API available since XP) :)
                 Used.Count := 0;
-                for i := fFirstChar to fLastChar do
-                  if AnsiChar(i) in fWinAnsiUsed then
-                    Used.Add(WinAnsiConvert.AnsiToWide[i]);
-                with fUsedWideChar do
-                  for i := 0 to Count-1 do
-                    Used.Add(Values[i]);
+                KeepFlags := 0;
+                if fUnmappedGlyphs.Count=0 then begin
+                  for i := fFirstChar to fLastChar do
+                    if AnsiChar(i) in fWinAnsiUsed then
+                      Used.Add(WinAnsiConvert.AnsiToWide[i]);
+                  with fUsedWideChar do
+                    for i := 0 to Count-1 do
+                      Used.Add(Values[i]);
+                end else begin // glyphs without characters require a list of glyph numbers
+                  KeepFlags := TTFCFP_FLAGS_GLYPHLIST;
+                  for i := fFirstChar to fLastChar do
+                    if (AnsiChar(i) in fWinAnsiUsed) and
+                       (GetGlyphIndicesW(fDoc.FDC,@WinAnsiConvert.AnsiToWide[i],1,@Glyph,GGI_MARK_NONEXISTING_GLYPHS)=1) and
+                       (Glyph<>$FFFF) then
+                      Used.Add(Glyph);
+                  for i := 0 to integer(fUsedWideChar.Count)-1 do
+                    if fUsedWide[i].Glyph<>0 then
+                      Used.Add(fUsedWide[i].Glyph);
+                  for i := 0 to integer(fUnmappedGlyphs.Count)-1 do
+                    Used.Add(fUnmappedGlyphs.Values[i]);
+                end;
                 if CreateFontPackage(pointer(ttf),ttfSize,
                     SubSetData,SubSetMem,SubSetSize,
-                    usFlags,ttcIndex,TTFMFP_SUBSET,0,
+                    usFlags or KeepFlags,ttcIndex,TTFMFP_SUBSET,0,
                     TTFCFP_MS_PLATFORMID,TTFCFP_DONT_CARE,
                     pointer(Used.Values),Used.Count,
                     @lpfnAllocate,@lpfnReAllocate,@lpfnFree,nil)=0 then begin
                   // subset was created successfully -> save to PDF file
                   ReduceTTF(ttf,SubSetData,SubSetSize);
                   FreeMem(SubSetData);
-                  if (fDoc.PDFA in [pdfa1A, pdfa1B]) and (fUnicodeFont<>nil) and (fUsedWideChar.Count>0) then  // CIDSet from the final subset
+                  if (fDoc.PDFA in [pdfa1A, pdfa1B]) and (fUnicodeFont<>nil) and ((fUsedWideChar.Count>0) or (fUnmappedGlyphs.Count>0)) then  // CIDSet from the final subset; also with glyphs without characters
                     CIDSetCheck(ttf);
                   // see 5.5.3 Font Subsets: begins with a tag followed by a +
                   TPdfName(Data.ValueByName('BaseFont')).Value :=
