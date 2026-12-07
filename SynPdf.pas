@@ -3702,6 +3702,47 @@ begin
 end;
 
 
+// _IsPdfDocEncodingU8 checks whether all characters of the UTF-8 text are encoded equally in WinAnsi and PDFDocEncoding: ASCII without control characters except tab, LF and CR, and U+00A1 to U+00FF without U+00AD.
+// Only then the text may be written as (literal) with WinAnsi bytes; the euro sign, typographic quotes and other characters from 80..9F have other codes in PDFDocEncoding.
+
+function _IsPdfDocEncodingU8(P: PUTF8Char): boolean;
+var c: cardinal;
+begin
+  result := false;
+  if P<>nil then
+    repeat
+      c := NextUTF8UCS4(P);
+      if c=0 then
+        break;
+      if ((c<$20) and (c<>9) and (c<>10) and (c<>13)) or (c=$7F) then
+        exit; // undefined in PDFDocEncoding, 18..1F are diacritics there
+      if (c>=$80) and ((c<$A1) or (c>$FF) or (c=$AD)) then
+        exit;
+    until false;
+  result := true;
+end;
+
+// _PdfTextUTF8Bytes returns the bytes TPdfTextUTF8 writes for the text (without parentheses and escaping), as sort key for name trees.
+
+function _PdfTextUTF8Bytes(const Value: RawUTF8): RawByteString;
+var U: RawUnicode;
+    i: integer;
+begin
+  if _IsPdfDocEncodingU8(pointer(Value)) then begin
+    result := Utf8ToWinAnsi(Value);
+    exit;
+  end;
+  U := Utf8DecodeToRawUnicode(Value);
+  SetLength(result,(length(U) shr 1)*2+2); // Utf8DecodeToRawUnicode returns 2n+1 bytes, the half null character does not belong to the key
+  result[1] := #$FE;
+  result[2] := #$FF;
+  for i := 1 to length(U) shr 1 do begin
+    result[i*2+1] := U[i*2];
+    result[i*2+2] := U[i*2-1];
+  end;
+end;
+
+
 { TPdfTextUTF8 }
 
 constructor TPdfTextUTF8.Create(const AValue: RawUTF8);
@@ -3715,7 +3756,7 @@ var Len: Integer;
 begin
   // if the value has multibyte character, convert the value to hex unicode.
   // otherwise, escape characters
-  if IsWinAnsiU8Bit(Pointer(FValue)) then
+  if _IsPdfDocEncodingU8(Pointer(FValue)) then // literal only if WinAnsi and PDFDocEncoding match, otherwise UTF-16
     W.Add('(').AddEscapeContent(Utf8ToWinAnsi(FValue)).Add(')') else
     W.Add('<FEFF').AddUnicodeHex(
       Pointer(Utf8DecodeToRawUnicodeUI(FValue,@Len)),Len shr 1).Add('>');
@@ -5873,8 +5914,10 @@ var
   aFiles, aAssociatedFiles : TPdfArray;
   PDFStream : TPdfStream;
   i : Integer;
+  NameUTF8 : RawUTF8;
 begin
   Result:=false;
+  NameUTF8:=CurrentAnsiConvert.AnsiToUTF8(StreamName);
   if not (fPDFA in [pdfaNone, pdfa3A, pdfa3B]) then // embedded files without PDF/A and with PDF/A-3a and 3b
     Exit;
 
@@ -5941,17 +5984,17 @@ begin
   DicoFileSpec := TPdfDictionary.Create(FXRef);
   FXref.AddObject(DicoFileSpec);
   DicoFileSpec.AddItem('Type', 'Filespec');
-  DicoFileSpec.AddItemText('Desc', Description);
-  DicoFileSpec.AddItemText('UF', StreamName);
+  DicoFileSpec.AddItemTextUTF8('Desc', CurrentAnsiConvert.AnsiToUTF8(Description)); // text string, UTF-16 for characters outside PDFDocEncoding
+  DicoFileSpec.AddItemTextUTF8('UF', NameUTF8); // text string, UTF-16 for characters outside PDFDocEncoding
   DicoFileSpec.AddItemText('F', StreamName);
   DicoFileSpec.AddItem('AFRelationship', AFRelationshipNames[AFRelationship]); // ISO 32000-2, 14.13, also in PDF/A-3B   https://www.loc.gov/preservation/digital/formats/fdd/fdd000360.shtml
   DicoFileSpec.AddItem('EF', DicoFileRef);
 
   i:=0;  // insert the names into the EmbeddedFiles tree in ascending order
-  while (i+1 < aFiles.ItemCount) and (TPdfText(aFiles.Items[i]).Value <= StreamName) do
+  while (i+1 < aFiles.ItemCount) and (_PdfTextUTF8Bytes(TPdfTextUTF8(aFiles.Items[i]).Value) <= _PdfTextUTF8Bytes(NameUTF8)) do // sort by the written bytes
     inc(i,2);
   aFiles.InsertItem(i, DicoFilespec);
-  aFiles.InsertItem(i, TPdfText.Create(StreamName));
+  aFiles.InsertItem(i, TPdfTextUTF8.Create(NameUTF8)); // key as text string like /UF
 
   aAssociatedFiles.AddItem(DicoFilespec);
 
