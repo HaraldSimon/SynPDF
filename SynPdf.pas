@@ -11890,12 +11890,12 @@ begin
   fStrokeColor := Value;
 end;
 
-function DXTextWidth(DX: PIntegerArray; n: Integer): integer;
+function DXTextWidth(DX: PIntegerArray; n, Step: Integer): integer; // step 2 with ETO_PDY, then the field holds dx/dy pairs
 var i: integer;
 begin
   result := 0;
   for i := 0 to n-1 do
-    inc(result,DX^[i]);
+    inc(result,DX^[i*Step]);
 end;
 
 procedure TPdfEnum.TextOut(var R: TEMRExtTextOut);
@@ -11904,6 +11904,7 @@ var nspace,i: integer;
     nChars: integer; // character count after the conversion of EMR_EXTTEXTOUTA
     CodePage: cardinal;
     WorldRotated: boolean; // text matrix from the world transform
+    DXStep: integer; // distance of the dx values in the DX field, 2 with ETO_PDY
     PageSignX, PageSignY: integer; // -1 if the mapping mode inverts x or y, e.g. y upwards with MM_LOMETRIC
     ClipWorld: boolean; // clipping from rcl through the world transform
     wW, measW, W,H,hscale: Single;
@@ -12011,13 +12012,16 @@ begin
       measW := Round(AWidth / fscaleX);
     end;
     AUseDX := R.emrtext.offDx > 0;
+    DXStep := 1;
     {$ifdef USE_UNISCRIBE}
     if Canvas.fDoc.UseUniScribe then
       AUseDX := AUseDX and (R.emrtext.fOptions and ETO_GLYPH_INDEX <> 0);
     {$endif}
     if AUseDX then begin
       DX := pointer(PtrUInt(@R)+R.emrtext.offDx);
-      W := DXTextWidth(DX, R.emrText.nChars);
+      if R.emrtext.fOptions and ETO_PDY<>0 then // the dy values are ignored
+        DXStep := 2;
+      W := DXTextWidth(DX, R.emrText.nChars, DXStep);
       if W<R.rclBounds.Right-R.rclBounds.Left then // offDX=0 or within box
         DX := nil;
     end else
@@ -12193,7 +12197,7 @@ begin
           Canvas.ShowText(@tmpChar,false);
           if integer(cur)=nChars-1 then
             break;
-          PosX := PosX+DX^[cur];
+          PosX := PosX+DX^[cur*cardinal(DXStep)];
           Canvas.EndText;
           Canvas.BeginText;
           Canvas.MoveTextPoint(Canvas.I2X(PosX),Canvas.I2Y(PosY));
