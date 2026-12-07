@@ -4656,7 +4656,7 @@ const // should be local for better code generation
 
 function TPdfWrite.AddEscapeName(Text: PAnsiChar): TPdfWrite;
 const ESCAPENAME: set of AnsiChar =
-   [#1..#31,'%','(',')','<','>','[',']','{','}','/','#',#127..#255];
+   [#1..#32,'%','(',')','<','>','[',']','{','}','/','#',#127..#255]; // #32 added, otherwise a space ends the name
 var c: cardinal;
 begin
   if Text<>nil then
