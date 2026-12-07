@@ -7907,7 +7907,7 @@ end;
 
 function TPdfDictionaryWrapper.GetHasData: boolean;
 begin
-  result := (FData=nil);
+  result := (FData<>nil); // was inverted
 end;
 
 
