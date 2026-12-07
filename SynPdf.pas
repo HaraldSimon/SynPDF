@@ -8989,27 +8989,29 @@ begin
 end;
 
 procedure TPdfOutlineEntry.Save;
+var E: TPdfOutlineEntry;
 begin
-  Data.AddItem('Parent',FParent.Data);
-  if Opened then
-    Data.AddItem('Count', FCount) else
-    Data.AddItem('Count', -FCount);
-  Data.AddItemTextString('Title', FTitle);
-  if FDest<>nil then
-    Data.AddItem('Dest', FDest.GetValue);
-  if FFirst<>nil then
-  begin
-    Data.AddItem('First', FFirst.Data);
-    FFirst.Save;
-  end;
-  if FLast<>nil then
-    Data.AddItem('Last', FLast.Data);
-  if FPrev<>nil then
-    Data.AddItem('Prev', FPrev.Data);
-  if FNext<>nil then
-  begin
-    Data.AddItem('Next', FNext.Data);
-    FNext.Save;
+  E := self; // save siblings in a loop, recursion overflows the stack with many entries
+  while E<>nil do begin
+    E.Data.AddItem('Parent',E.FParent.Data);
+    if E.Opened then
+      E.Data.AddItem('Count', E.FCount) else
+      E.Data.AddItem('Count', -E.FCount);
+    E.Data.AddItemTextString('Title', E.FTitle);
+    if E.FDest<>nil then
+      E.Data.AddItem('Dest', E.FDest.GetValue);
+    if E.FFirst<>nil then
+    begin
+      E.Data.AddItem('First', E.FFirst.Data);
+      E.FFirst.Save;
+    end;
+    if E.FLast<>nil then
+      E.Data.AddItem('Last', E.FLast.Data);
+    if E.FPrev<>nil then
+      E.Data.AddItem('Prev', E.FPrev.Data);
+    if E.FNext<>nil then
+      E.Data.AddItem('Next', E.FNext.Data);
+    E := E.FNext;
   end;
 end;
 
