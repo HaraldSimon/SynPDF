@@ -9892,6 +9892,12 @@ type
     fPenWidth: Single;
     fInitTransformMatrix: XFORM;
     fInitMetaRgn: TPdfBox;
+    // clipping for all drawings in its own q..Q, never changed in the middle of a path
+    fInPath: boolean;
+    fClipApplied: boolean;
+    fClipBox: TPdfBox;
+    fClipFont: TPdfFont;
+    fClipFontSize, fClipWordSpace, fClipCharSpace, fClipLeading, fClipHorizontalScaling: Single;
     procedure SetFillColor(const Value: integer);
     procedure SetStrokeColor(const Value: integer);
   protected
@@ -9910,6 +9916,8 @@ type
   public
     constructor Create(ACanvas: TPdfCanvas);
     procedure SaveDC;
+    procedure SyncClip;
+    procedure CloseClip;
     procedure RestoreDC(iRelative: integer);
     procedure NeedPen;
     procedure NeedBrushAndPen;
@@ -10221,6 +10229,7 @@ begin
   result := true;
   if not EmfRecordValid(R) then // do not read fields and offsets beyond the record
     raise EPdfInvalidValue.CreateFmt('RenderMetaFile: invalid EMF record %d',[R^.iType]);
+  E.SyncClip; // clipping also for lines and areas
   with E.DC[E.nDC] do
   case R^.iType of
   EMR_HEADER: begin
@@ -10746,6 +10755,7 @@ begin
   EMR_SETMAPMODE:
     MappingMode := PEMRSetMapMode(R)^.iMode;
   EMR_BEGINPATH: begin
+    E.fInPath := true; // do not change the clipping within a path
     E.Canvas.NewPath;
     if not Moved then begin
       E.Canvas.MoveToI(Position.X,Position.Y);
@@ -10754,13 +10764,15 @@ begin
   end;
   EMR_ENDPATH:
     E.Canvas.fNewPath := false;
-  EMR_ABORTPATH: begin
+  EMR_ABORTPATH, EMR_SELECTCLIPPATH: begin // SelectClipPath ends the path, the clipping path itself is skipped
+    E.fInPath := false;
     E.Canvas.NewPath;
     E.Canvas.fNewPath := false;
     end;
   EMR_CLOSEFIGURE:
     E.Canvas.ClosePath;
   EMR_FILLPATH: begin
+    E.fInPath := false;
     if not brush.Null then begin
       E.FillColor := brush.color;
       E.Canvas.Fill;
@@ -10769,6 +10781,7 @@ begin
     E.Canvas.fNewPath := false;
   end;
   EMR_STROKEPATH: begin
+    E.fInPath := false;
     if not pen.null then begin
       E.NeedPen;
       E.Canvas.Stroke;
@@ -10777,6 +10790,7 @@ begin
     E.Canvas.fNewPath := false;
   end;
   EMR_STROKEANDFILLPATH: begin
+    E.fInPath := false;
     if not brush.Null then begin
       E.NeedPen;
       E.FillColor := brush.color;
@@ -10914,6 +10928,7 @@ begin
     GSave;
     try
       EnumEnhMetaFile(fDoc.FDC,MF.Handle,@EnumEMFFunc,E,R);
+      E.CloseClip; // the clipping ends before the Q of the metafile
     except
       if FContents<>nil then begin
         FContents.Writer.RestorePosition(Start);
@@ -11728,6 +11743,59 @@ begin
   except
     on E: Exception do ; // ignore any error (continue EMF enumeration)
   end;
+end;
+
+// SyncClip sets the clipping of the metafile as q, rectangle, W n; a changed clipping closes the old one with Q.
+
+procedure TPdfEnum.SyncClip;
+var Active: boolean;
+    Box: TPdfBox;
+begin
+  if fInPath or (Canvas.FContents=nil) then
+    exit;
+  with DC[nDC] do
+    Active := (Canvas.fUseMetaFileTextClipping<>tcNeverClip) and
+      (not ClipRgnNull or not CompareMem(@MetaRgn,@fInitMetaRgn,SizeOf(TPdfBox)));
+  if Active then
+    Box := GetClipRect;
+  if (Active=fClipApplied) and (not Active or CompareMem(@Box,@fClipBox,SizeOf(TPdfBox))) then
+    exit;
+  CloseClip;
+  if Active then begin
+    fClipFont := Canvas.FPage.FFont; // Q restores the text state from before the q
+    fClipFontSize := Canvas.FPage.FFontSize;
+    fClipWordSpace := Canvas.FPage.FWordSpace;
+    fClipCharSpace := Canvas.FPage.FCharSpace;
+    fClipLeading := Canvas.FPage.FLeading;
+    fClipHorizontalScaling := Canvas.FPage.FHorizontalScaling;
+    Canvas.GSave;
+    Canvas.Rectangle(Box.Left,Box.Top,Box.Width,Box.Height);
+    Canvas.Clip;
+    Canvas.NewPath;
+    Canvas.fNewPath := false;
+    fClipApplied := true;
+    fClipBox := Box;
+  end;
+end;
+
+// CloseClip ends the clipping with Q and forgets the colors, pens and text values set within it.
+
+procedure TPdfEnum.CloseClip;
+begin
+  if not fClipApplied then
+    exit;
+  Canvas.GRestore;
+  Canvas.FPage.FFont := fClipFont;
+  Canvas.FPage.FFontSize := fClipFontSize;
+  Canvas.FPage.FWordSpace := fClipWordSpace;
+  Canvas.FPage.FCharSpace := fClipCharSpace;
+  Canvas.FPage.FLeading := fClipLeading;
+  Canvas.FPage.FHorizontalScaling := fClipHorizontalScaling;
+  fFillColor := -1;
+  fStrokeColor := -1;
+  fPenWidth := -1;
+  fPenStyle := -1;
+  fClipApplied := false;
 end;
 
 function TPdfEnum.GetClipRect: TPdfBox;
