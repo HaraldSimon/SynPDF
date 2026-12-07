@@ -10736,8 +10736,8 @@ begin
         PenStyle := elp.elpPenStyle and (PS_STYLE_MASK or PS_ENDCAP_MASK);
       end;
   EMR_SETMITERLIMIT:
-    if PEMRSetMiterLimit(R)^.eMiterLimit>0.1 then
-      E.Canvas.SetMiterLimit(PEMRSetMiterLimit(R)^.eMiterLimit);
+    if PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^>0 then // the record holds an integer, not a Single
+      E.Canvas.SetMiterLimit(PCardinal(@PEMRSetMiterLimit(R)^.eMiterLimit)^);
   EMR_SETMETARGN:
     E.SetMetaRgn;
   EMR_EXTSELECTCLIPRGN:
