@@ -10945,6 +10945,8 @@ var nspace,i: integer;
     cur: cardinal;
     nChars: integer; // character count after the conversion of EMR_EXTTEXTOUTA
     CodePage: cardinal;
+    WorldRotated: boolean; // text matrix from the world transform
+    PageSignX, PageSignY: integer; // -1 if the mapping mode inverts x or y, e.g. y upwards with MM_LOMETRIC
     wW, measW, W,H,hscale: Single;
     DX: PIntegerArray; // not handled during drawing yet
     Posi: TPoint;
@@ -11033,6 +11035,9 @@ begin
     APDFFont := Canvas.SetFont(Canvas.FDoc.FDC, font.LogFont, ASize);
     // calculate coordinates
     Positioning := Canvas.fUseMetaFileTextPositioning;
+    WorldRotated := (WorldTransform.eM11 = WorldTransform.eM22) and // rotations only, pure scaling is part of GetWorldFactorX/Y and the font size
+       (WorldTransform.eM12 = -WorldTransform.eM21) and
+       ((WorldTransform.eM12<>0) or (WorldTransform.eM11<=0));
     if (R.emrtext.fOptions and ETO_GLYPH_INDEX<>0) then
       measW := 0 else begin
       AWidth := 0;
@@ -11076,7 +11081,7 @@ begin
       if (Positioning=tpSetTextJustification) and
          ((nspace=0) or ((W-measW)<nspace)) then
           Positioning := tpKerningFromAveragePosition;
-      if (Positioning=tpExactTextCharacterPositining) and (font.spec.angle<>0) then
+      if (Positioning=tpExactTextCharacterPositining) and ((font.spec.angle<>0) or WorldRotated) then // BT resets the text matrix
         Positioning := tpKerningFromAveragePosition;
       case Positioning of
       tpSetTextJustification:
@@ -11188,21 +11193,21 @@ begin
         Canvas.I2X(Posi.X-Round(W*acos+H*asin)),
         Canvas.I2Y(Posi.Y-Round(H*acos-W*asin)));
     end else
-    if (WorldTransform.eM11 = WorldTransform.eM22) and
-       (WorldTransform.eM12 = -WorldTransform.eM21) and
-       not SameValue(ArcCos(WorldTransform.eM11), 0, 0.0001) then
-    begin
+    if WorldRotated then begin
+      PosX := Posi.X-W; // reference point of the baseline in world coordinates; under GM_ADVANCED the top of the glyphs always points logically to -y, regardless of the mapping mode
+      PosY := Posi.Y-H;
+      PageSignX := 1;
+      if (Canvas.fViewSize.cx<0)<>(Canvas.fWinSize.cx<0) then
+        PageSignX := -1;
+      PageSignY := 1;
+      if (Canvas.fViewSize.cy<0)<>(Canvas.fWinSize.cy<0) then
+        PageSignY := -1;
+      Canvas.SetTextMatrix(PageSignX*WorldTransform.eM11, -PageSignY*WorldTransform.eM12, // baseline: logical (1,0) through world and page, y points upwards in the PDF
+        -PageSignX*WorldTransform.eM21, PageSignY*WorldTransform.eM22, // top of the glyphs: logical (0,-1), as GDI under GM_ADVANCED
+        Canvas.I2X(PosX * WorldTransform.eM11 + PosY * WorldTransform.eM21 + WorldTransform.eDx),
+        Canvas.I2Y(PosX * WorldTransform.eM12 + PosY * WorldTransform.eM22 + WorldTransform.eDy));
       PosX := 0;
       PosY := 0;
-      if SameValue(ArcCos(WorldTransform.eM11), 0, 0.0001) or       //0deg
-         SameValue(ArcCos(WorldTransform.eM11), cPI, 0.0001) then   //180deg
-        Canvas.SetTextMatrix(WorldTransform.eM11, WorldTransform.eM12, WorldTransform.eM21, WorldTransform.eM22,
-          Canvas.I2X(posi.X * WorldTransform.eM11 + posi.Y * WorldTransform.eM21 + WorldTransform.eDx),
-          Canvas.I2y(posi.X * WorldTransform.eM12 + posi.Y * WorldTransform.eM22 + WorldTransform.eDy))
-      else
-        Canvas.SetTextMatrix(-WorldTransform.eM11, -WorldTransform.eM12, -WorldTransform.eM21, -WorldTransform.eM22,
-          Canvas.I2X(posi.X * WorldTransform.eM11 + posi.Y * WorldTransform.eM21 + WorldTransform.eDx),
-          Canvas.I2y(posi.X * WorldTransform.eM12 + posi.Y * WorldTransform.eM22 + WorldTransform.eDy));
     end
     else
     begin
