@@ -5844,9 +5844,10 @@ var
   DicoNames, DicoEmbeddedFiles, DicoFileSpec, DicoFileRef, DicoFileDesc : TPdfDictionary;
   aFiles, aAssociatedFiles : TPdfArray;
   PDFStream : TPdfStream;
+  i : Integer;
 begin
   Result:=false;
-  if (fPDFA < pdfa3B) and (fPDFA <> pdfaNone) then
+  if not (fPDFA in [pdfaNone, pdfa3A, pdfa3B]) then // embedded files without PDF/A and with PDF/A-3a and 3b
     Exit;
 
   if (not Assigned(Stream)) or (Description = '') or (DataType = '') then
@@ -5918,8 +5919,11 @@ begin
   DicoFileSpec.AddItem('AFRelationship', AFRelationshipNames[AFRelationship]); // ISO 32000-2, 14.13, also in PDF/A-3B   https://www.loc.gov/preservation/digital/formats/fdd/fdd000360.shtml
   DicoFileSpec.AddItem('EF', DicoFileRef);
 
-  aFiles.AddItem(TPdfText.Create(StreamName));
-  aFiles.AddItem(DicoFilespec);
+  i:=0;  // insert the names into the EmbeddedFiles tree in ascending order
+  while (i+1 < aFiles.ItemCount) and (TPdfText(aFiles.Items[i]).Value <= StreamName) do
+    inc(i,2);
+  aFiles.InsertItem(i, DicoFilespec);
+  aFiles.InsertItem(i, TPdfText.Create(StreamName));
 
   aAssociatedFiles.AddItem(DicoFilespec);
 
