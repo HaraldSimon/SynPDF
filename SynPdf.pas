@@ -4264,18 +4264,46 @@ end;
 
 { utility functions }
 
+// _PdfTimeZone returns the offset of the local time ADate to UTC by the time zone rules of the system, as +02'00' for PDF or +02:00 for XMP, Z without offset.
+
+function _PdfTimeZone(ADate: TDateTime; AXmp: boolean): PDFString;
+var LocalTime, UniversalTime: TSystemTime;
+    Minutes: integer;
+begin
+  DateTimeToSystemTime(ADate,LocalTime);
+  if TzSpecificLocalTimeToSystemTime(nil,LocalTime,UniversalTime) then
+    Minutes := integer(Round((ADate-SystemTimeToDateTime(UniversalTime))*(24*60))) else
+    Minutes := 0;
+  if Minutes=0 then begin
+    result := 'Z';
+    exit;
+  end;
+  if Minutes<0 then begin
+    result := '-';
+    Minutes := -Minutes;
+  end else
+    result := '+';
+  result := result+AnsiChar(48+Minutes div 600)+AnsiChar(48+(Minutes div 60) mod 10);
+  if AXmp then
+    result := result+':' else
+    result := result+'''';
+  result := result+AnsiChar(48+(Minutes mod 60) div 10)+AnsiChar(48+Minutes mod 10);
+  if not AXmp then
+    result := result+'''';
+end;
+
 function _DateTimeToPdfDate(ADate: TDateTime): TPdfDate;
 var D: array[2..8] of word;
     i: PtrInt;
 begin
   DecodeDate(ADate,D[2],D[3],D[4]);
   DecodeTime(ADate,D[5],D[6],D[7],D[8]);
-  SetLength(result,17);
+  SetLength(result,16); // 16 instead of 17 characters, _PdfTimeZone appends the time zone
   YearToPChar(D[2],pointer(PtrInt(result)+2));
   PWord(result)^ := ord('D')+ord(':')shl 8;
   for i := 3 to 7 do
     PWordArray(pointer(result))^[i] := TwoDigitLookupW[D[i]];
-  PByteArray(result)[16] := ord('Z');
+  result := result+_PdfTimeZone(ADate,false); // offset of the local time instead of Z, the date is local time
 //  Assert(abs(_PdfDateToDateTime(result)-ADate)<MSecsPerSec);
 end;
 
@@ -6056,8 +6084,8 @@ begin
       '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="SynPdf">'+
       '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'+
       '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">'+
-      '<xmp:CreateDate>')).AddIso8601(Info.CreationDate).Add('Z</xmp:CreateDate>'+
-      '<xmp:ModifyDate>').AddIso8601(Info.ModDate).Add('Z</xmp:ModifyDate>'+
+      '<xmp:CreateDate>')).AddIso8601(Info.CreationDate).Add(_PdfTimeZone(Info.CreationDate,true)).Add('</xmp:CreateDate>'+ // offset of the local time instead of Z
+      '<xmp:ModifyDate>').AddIso8601(Info.ModDate).Add(_PdfTimeZone(Info.ModDate,true)).Add('</xmp:ModifyDate>'+ // offset of the local time instead of Z
       '<xmp:CreatorTool>').Add(XmpEscape(StringToUTF8(Info.Creator))).
        Add('</xmp:CreatorTool></rdf:Description>'+
       '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'+
