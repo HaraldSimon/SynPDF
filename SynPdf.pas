@@ -11343,6 +11343,10 @@ begin
       inc(i);
       continue;
     end;
+    if P[i+1] in [$01,$D0..$D7] then begin // marker without length as in GetJpegSize
+      inc(i,2);
+      continue;
+    end;
     if P[i+1]=$DA then
       exit; // the scan starts
     len := P[i+2] shl 8+P[i+3];
@@ -11424,8 +11428,8 @@ begin
         {$endif}
           SaveToStream(Jpeg); // with CompressionQuality recompress
         end;
-      if not GetJpegSize(Jpeg,JpegWidth,JpegHeight,BitDepth) then
-        BitDepth := 24; // DeviceRGB as before
+      if not GetJpegSize(Jpeg,JpegWidth,JpegHeight,BitDepth) then // like CreateJpegDirect: DCTDecode could not render the data
+        raise EPdfInvalidValue.Create('TPdfImage.Create: JPEG not supported by DCTDecode');
       SetJpegColorSpace(aDoc,FAttributes,Jpeg,BitDepth);
       FFilter := 'DCTDecode';
       FWriter.Save; // flush to allow direct access to fDestStream
@@ -11504,45 +11508,53 @@ begin
 end;
 
 function GetJpegSize(jpeg: TMemoryStream; out width, height, BitDepth: integer): boolean;
-var n: integer;
-    b: byte;
-    w: Word;
+var P: PByteArray; // walk the segments in memory, only what DCTDecode can render
+    i, len: integer;
+    n: Int64;
+    m: byte;
 begin
   result := false;
-  n := jpeg.Size-8;
-  jpeg.Position := 0;
-  if n<=0 then
-    exit;
-  jpeg.Read(w,2);
-  if w<>$D8FF then
+  width := 0;
+  height := 0;
+  BitDepth := 0;
+  P := jpeg.Memory;
+  n := jpeg.Size;
+  if (n<4) or (P[0]<>$FF) or (P[1]<>$D8) then
     exit; // invalid format
-  jpeg.Read(b,1);
-  while (jpeg.Position<n) and (b=$FF) do begin
-    jpeg.Read(b,1);
-    case b of
-      $C0..$C3: begin
-        jpeg.Seek(3,soCurrent);
-        jpeg.Read(w,2);
-        height := swap(w);
-        jpeg.Read(w,2);
-        width := swap(w);
-        jpeg.Read(b,1);
-        BitDepth := b*8;
-        Result := true; // JPEG format OK
+  i := 2;
+  while i+2<=n do begin
+    if P[i]<>$FF then
+      exit;
+    m := P[i+1];
+    if m=$FF then begin // fill byte
+      inc(i);
+      continue;
+    end;
+    if m in [$01,$D0..$D7] then begin // marker without length
+      inc(i,2);
+      continue;
+    end;
+    if (m in [$D8..$DA]) or (i+4>n) then
+      exit; // end of image, scan or end of file before the SOF
+    len := P[i+2] shl 8+P[i+3];
+    if (len<2) or (i+2+len>n) then
+      exit;
+    case m of
+      $C0..$C2: begin // Huffman, sequential or progressive
+        if (len<8) or (P[i+4]<>8) then
+          exit; // DCTDecode supports only 8 bits per component
+        height := P[i+5] shl 8+P[i+6];
+        width := P[i+7] shl 8+P[i+8];
+        if (width=0) or (height=0) or not (P[i+9] in [1,3,4]) then
+          exit;
+        BitDepth := P[i+9]*8;
+        result := true; // JPEG format OK
         exit;
       end;
-      $FF:
-        jpeg.Read(b,1);
-      $D0..$D9, $01: begin
-        jpeg.Seek(1,soCurrent);
-        jpeg.Read(b,1);
-      end;
-      else begin
-        jpeg.Read(w,2);
-        jpeg.Seek(swap(w)-2, soCurrent);
-        jpeg.Read(b,1);
-      end;
+      $C3, $C5..$C7, $C9..$CB, $CD..$CF:
+        exit; // lossless, hierarchical or arithmetic
     end;
+    inc(i,2+len);
   end;
 end;
 
@@ -11552,18 +11564,18 @@ var Len, BitDepth: integer;
 begin
   inherited Create(aDoc,true); // add to the XRef only at the end, SetJpegColorSpace may reject
   Len := aJpegFile.Size;
-  if GetJpegSize(aJpegFile,fPixelWidth,fPixelHeight,BitDepth) then begin // without exit, the XRef entry follows below
-    FAttributes.AddItem('Type','XObject');
-    FAttributes.AddItem('Subtype','Image');
-    FFilter := 'DCTDecode';
-    FWriter.Save; // flush to allow direct access to fDestStream
-    FWriter.Add(aJpegFile.Memory,Len);
-    FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
-    FAttributes.AddItem('Width',fPixelWidth);
-    FAttributes.AddItem('Height',fPixelHeight);
-    SetJpegColorSpace(aDoc,FAttributes,aJpegFile,BitDepth); // also CMYK
-    FAttributes.AddItem('BitsPerComponent',8);
-  end;
+  if not GetJpegSize(aJpegFile,fPixelWidth,fPixelHeight,BitDepth) then
+    raise EPdfInvalidValue.Create('CreateJpegDirect: invalid or unsupported JPEG'); // do not add an empty image
+  FAttributes.AddItem('Type','XObject');
+  FAttributes.AddItem('Subtype','Image');
+  FFilter := 'DCTDecode';
+  FWriter.Save; // flush to allow direct access to fDestStream
+  FWriter.Add(aJpegFile.Memory,Len);
+  FWriter.fDestStreamPosition := FWriter.fDestStream.Seek(0,soCurrent);
+  FAttributes.AddItem('Width',fPixelWidth);
+  FAttributes.AddItem('Height',fPixelHeight);
+  SetJpegColorSpace(aDoc,FAttributes,aJpegFile,BitDepth); // also CMYK
+  FAttributes.AddItem('BitsPerComponent',8);
   if not DontAddToFXref then begin // like TPdfStream.Create, after everything succeeded
     aDoc.FXref.AddObject(self);
     FAttributes.FObjectMgr := aDoc.FXref;
